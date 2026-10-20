@@ -1,0 +1,14 @@
+# Ignore local data stores
+data/raw/
+data/output/
+
+# Python cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Environment configurations
+.env

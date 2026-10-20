@@ -1,0 +1,5 @@
+statsbombpy
+kloppy
+pandas
+pydantic
+pyarrow
