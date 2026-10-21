@@ -22,16 +22,26 @@ class SyntheticMatchEvent(BaseModel):
 def generate_synthetic_stream(num_events=100):
     print("Initializing synthetic match intelligence engine...")
     
-    # Define our Markov chain transitions based on realistic match flow
+    # Define our transitions based on realistic match flow
     transitions = {
-        "PASS": ["CARRY", "PRESSURE", "PASS", "SHOT"],
-        "CARRY": ["PASS", "DUEL", "PRESSURE"],
-        "PRESSURE": ["PASS", "DUEL"],
-        "DUEL": ["PASS", "CARRY"],
-        "SHOT": ["PASS"]  # Reset after a shot
+        "KICK_OFF": ["PASS", "CARRY"],
+        "PASS": ["CARRY", "PRESSURE", "PASS", "SHOT", "FOUL", "OUT_OF_BOUNDS"],
+        "CARRY": ["PASS", "DUEL", "PRESSURE", "FOUL"],
+        "PRESSURE": ["PASS", "DUEL", "FOUL"],
+        "DUEL": ["PASS", "CARRY", "FOUL"],
+        "FOUL": ["FREE_KICK", "PENALTY"],
+        "FREE_KICK": ["PASS", "SHOT", "CARRY"],
+        "PENALTY": ["GOAL", "SAVE"],
+        "SHOT": ["GOAL", "SAVE", "OUT_OF_BOUNDS"],
+        "SAVE": ["PASS", "CARRY"],
+        "GOAL": ["KICK_OFF"],
+        "OUT_OF_BOUNDS": ["THROW_IN", "CORNER", "GOAL_KICK"],
+        "THROW_IN": ["PASS", "CARRY"],
+        "CORNER": ["SHOT", "PASS"],
+        "GOAL_KICK": ["PASS"]
     }
     
-    current_state = "PASS"
+    current_state = "KICK_OFF"    
     current_x, current_y = 0.5, 0.5  # Start kickoff at midfield
     
     stream = []
