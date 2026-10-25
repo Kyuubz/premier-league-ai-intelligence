@@ -17,7 +17,7 @@ class SyntheticMatchEvent(BaseModel):
     x: float
     y: float
     pressure_index: float
-    is_synthetic: bool = True  # Crucial for hackathon IP compliance
+    is_synthetic: bool = True  
 
 def generate_synthetic_stream(num_events=100):
     print("Initializing synthetic match intelligence engine...")
