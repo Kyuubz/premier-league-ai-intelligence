@@ -1,8 +1,6 @@
-import json
 import os
-import pyarrow
+
 from statsbombpy import sb
-import pandas as pd
 
 OUTPUT_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "raw")
 os.makedirs(OUTPUT_DIR, exist_ok=True)

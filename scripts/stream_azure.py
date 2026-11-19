@@ -1,55 +1,78 @@
-import os
 import json
+import os
 import time
-import itertools
-from dotenv import load_dotenv
-from azure.eventhub import EventHubProducerClient, EventData
 
-load_dotenv()
+from azure.eventhub import EventData, EventHubProducerClient
+from dotenv import load_dotenv
+from kloppy import statsbomb
+
+load_dotenv(override=True)
 CONNECTION_STR = os.getenv("EVENT_HUB_CONNECTION_STR")
 EVENT_HUB_NAME = os.getenv("EVENT_HUB_NAME")
 
-def stream_to_azure():
+CORE_EVENTS = ["PASS", "CARRY", "SHOT", "FOUL", "FREE_KICK", "PENALTY", "CORNER", "SAVE", "GOAL", "DUEL"]
+
+# Jump directly into the buildup for Perišić's 28th-minute goal
+START_MINUTE = 26.8  
+SPEED_MULTIPLIER = 4.0 
+MAX_SLEEP_SECONDS = 1.2  # CLOUD-NATIVE CLAMP: Never allow dead-ball pauses to freeze the feed
+
+def start_streaming():
     producer = EventHubProducerClient.from_connection_string(
         conn_str=CONNECTION_STR,
         eventhub_name=EVENT_HUB_NAME
     )
-
-    data_path = os.path.join(os.path.dirname(__file__), "..", "data", "output", "live_synthetic_stream.json")
-    with open(data_path, "r") as file:
-        match_events = json.load(file)
-
-    simulated_match_seconds = 0
-    half_time_reached = False
-
+    
+    print("Loading Match 8658 via Kloppy...")
+    dataset = statsbomb.load_open_data(match_id="8658") 
+    start_seconds_target = START_MINUTE * 60
+    
     with producer:
-        print(f"Starting live broadcast to Azure Event Hub: {EVENT_HUB_NAME}...")
+        print(f"Broadcasting live match stream from {int(START_MINUTE)}:{int((START_MINUTE%1)*60):02d}...")
+        previous_time = None
         
-        for event in itertools.cycle(match_events):
-            if simulated_match_seconds >= 5400:
-                print("--- FULL TIME (90:00) REACHED ---")
-                break
-
-            if simulated_match_seconds >= 2700 and not half_time_reached:
-                print("--- HALF TIME (45:00) REACHED (Pausing 5s) ---")
-                time.sleep(5)
-                half_time_reached = True
-
-            minutes = simulated_match_seconds // 60
-            seconds = simulated_match_seconds % 60
+        for event in dataset.events:
+            if not event.player:
+                continue
+                
+            event_type = event.event_name.upper().replace(" ", "_")
+            if not any(core in event_type for core in CORE_EVENTS):
+                continue
+                
+            period = event.period.id
+            period_offset = (period - 1) * 45 * 60 
+            absolute_seconds = period_offset + event.timestamp.total_seconds()
             
-            event_payload = event.copy()
-            event_payload['match_time'] = f"{minutes:02d}:{seconds:02d}"
+            if absolute_seconds < start_seconds_target:
+                continue
+            
+            if previous_time is not None:
+                actual_delay = absolute_seconds - previous_time
+                if actual_delay > 0:
+                    # Apply speed multiplier AND clamp to avoid 15-second dead-ball freezes
+                    sleep_time = min(actual_delay / SPEED_MULTIPLIER, MAX_SLEEP_SECONDS)
+                    time.sleep(sleep_time)
+            
+            previous_time = absolute_seconds
+            
+            minute = int(absolute_seconds // 60)
+            second = int(absolute_seconds % 60)
+            time_str = f"{minute:02d}:{second:02d}"
+            
+            event_data = {
+                "match_time": time_str,
+                "event_type": event_type,
+                "player_id": event.player.name,
+                "team_id": event.team.name,
+                "x": round(event.coordinates.x, 2) if event.coordinates else 0.0,
+                "y": round(event.coordinates.y, 2) if event.coordinates else 0.0
+            }
             
             event_batch = producer.create_batch()
-            payload = json.dumps(event_payload)
-            event_batch.add(EventData(payload))
-            
+            event_batch.add(EventData(json.dumps(event_data)))
             producer.send_batch(event_batch)
-            print(f"Broadcasted: {event_payload.get('event_type')} at {event_payload.get('match_time')} by {event_payload.get('player_id')} (X:{event_payload.get('start_x')}, Y:{event_payload.get('start_y')})")
             
-            simulated_match_seconds += 25
-            time.sleep(1)
+            print(f"[{time_str}] Broadcasted: {event_data['event_type']} by {event_data['player_id']} (X:{event_data['x']}, Y:{event_data['y']})")
 
 if __name__ == "__main__":
-    stream_to_azure()
+    start_streaming()
