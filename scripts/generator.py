@@ -1,8 +1,9 @@
 import json
 import os
 import random
+from datetime import UTC, datetime
+
 import pandas as pd
-from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -12,7 +13,7 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 # Expanded strict schema to include spatial and player data
 class SyntheticMatchEvent(BaseModel):
     match_id: str = "SYNTH-HACK-001"
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     event_id: int
     event_type: str
     team_id: str
