@@ -1,7 +1,8 @@
 import json
+import math
 import os
 import random
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 from pydantic import BaseModel, Field
@@ -10,93 +11,197 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(BASE_DIR, "..", "data", "output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-# Expanded strict schema to include spatial and player data
+
 class SyntheticMatchEvent(BaseModel):
     match_id: str = "SYNTH-HACK-001"
-    timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())  # noqa: UP017
+    match_clock_sec: float = 0.0
+    time_delta_sec: float = 0.0
     event_id: int
     event_type: str
     team_id: str
     player_id: str
     start_x: float
     start_y: float
-    end_x: float = None
-    end_y: float = None
-    outcome: str = None
+    end_x: float | None = None
+    end_y: float | None = None
+    outcome: str | None = None
     pressure_index: float
-    is_synthetic: bool = True  # Crucial for hackathon IP compliance
+    is_synthetic: bool = True
 
-def generate_synthetic_stream(num_events=100):
-    print("Loading historical Kloppy data to seed synthetic engine...")
-    
-    # Ingest the real data from unify_kloppy.py
-    kloppy_path = os.path.join(OUTPUT_DIR, "kloppy_normalized_8650.parquet")
-    if not os.path.exists(kloppy_path):
-        raise FileNotFoundError("Kloppy data missing. Please run unify_kloppy.py first.")
-        
-    df = pd.read_parquet(kloppy_path)
-    real_teams = df['team'].dropna().unique().tolist()
-    real_players = df['player'].dropna().unique().tolist()
 
-    transitions = {
-        "KICK_OFF": ["PASS", "CARRY"],
-        "PASS": ["CARRY", "PRESSURE", "PASS", "SHOT", "FOUL", "OUT_OF_BOUNDS"],
-        "CARRY": ["PASS", "DUEL", "PRESSURE", "FOUL"],
-        "PRESSURE": ["PASS", "DUEL", "FOUL"],
-        "DUEL": ["PASS", "CARRY", "FOUL"],
-        "FOUL": ["FREE_KICK", "PENALTY"],
-        "FREE_KICK": ["PASS", "SHOT", "CARRY"],
-        "PENALTY": ["GOAL", "SAVE"],
-        "SHOT": ["GOAL", "SAVE", "OUT_OF_BOUNDS"],
-        "SAVE": ["PASS", "CARRY"],
-        "GOAL": ["KICK_OFF"],
-        "OUT_OF_BOUNDS": ["THROW_IN", "CORNER", "GOAL_KICK"],
-        "THROW_IN": ["PASS", "CARRY"],
-        "CORNER": ["SHOT", "PASS"],
-        "GOAL_KICK": ["PASS"]
-    }
-    
-    current_state = "KICK_OFF"    
-    current_x, current_y = 0.5, 0.5  # Normalized center pitch
-    
-    stream = []
+# Weighted causal transitions: state -> {next_state: weight}
+WEIGHTED_TRANSITIONS: dict[str, dict[str, float]] = {
+    "KICK_OFF": {"PASS": 0.92, "CARRY": 0.08},
+    "PASS": {"PASS": 0.52, "CARRY": 0.22, "PRESSURE": 0.11, "SHOT": 0.06, "FOUL": 0.05, "OUT_OF_BOUNDS": 0.04},
+    "CARRY": {"PASS": 0.52, "DUEL": 0.18, "PRESSURE": 0.14, "SHOT": 0.10, "FOUL": 0.06},
+    "PRESSURE": {"PASS": 0.55, "DUEL": 0.28, "FOUL": 0.17},
+    "DUEL": {"PASS": 0.50, "CARRY": 0.30, "FOUL": 0.20},
+    "FREE_KICK": {"PASS": 0.72, "CARRY": 0.15, "SHOT": 0.13},
+    "SAVE": {"PASS": 0.65, "CARRY": 0.35},
+    "GOAL": {"KICK_OFF": 1.0},
+    "OUT_OF_BOUNDS": {"THROW_IN": 0.70, "CORNER": 0.15, "GOAL_KICK": 0.15},
+    "THROW_IN": {"PASS": 0.85, "CARRY": 0.15},
+    "CORNER": {"PASS": 0.60, "SHOT": 0.40},
+    "GOAL_KICK": {"PASS": 0.90, "CARRY": 0.10},
+}
+
+# Log-normal timing parameters: (mean_seconds, sigma) keyed by the NEXT event
+EVENT_DELAY_PARAMS: dict[str, tuple[float, float]] = {
+    "PASS": (2.2, 0.45),
+    "CARRY": (1.8, 0.40),
+    "PRESSURE": (1.2, 0.35),
+    "DUEL": (1.3, 0.35),
+    "SHOT": (1.1, 0.35),
+    "SAVE": (0.6, 0.25),
+    "GOAL": (0.7, 0.20),
+    "FOUL": (1.4, 0.35),
+    "OUT_OF_BOUNDS": (1.5, 0.35),
+    "THROW_IN": (11.0, 0.40),
+    "CORNER": (18.0, 0.35),
+    "GOAL_KICK": (16.0, 0.35),
+    "FREE_KICK": (22.0, 0.45),
+    "PENALTY": (38.0, 0.30),
+    "KICK_OFF": (42.0, 0.25),
+}
+
+
+def sample_time_delta(next_event: str) -> float:
+    mean_sec, sigma = EVENT_DELAY_PARAMS.get(next_event, (2.5, 0.45))
+    mu = math.log(mean_sec) - (sigma**2) / 2
+    return round(max(0.2, random.lognormvariate(mu, sigma)), 2)
+
+
+def _choose_weighted_next(state: str) -> str:
+    options = WEIGHTED_TRANSITIONS[state]
+    return random.choices(list(options.keys()), weights=list(options.values()), k=1)[0]
+
+
+def generate_synthetic_stream(
+    num_events: int = 100,
+    teams: list[str] | None = None,
+    players: list[str] | None = None,
+    save_json: bool = True,
+) -> list[dict]:
+    if teams is None or players is None:
+        print("Loading historical Kloppy data to seed synthetic engine...")
+        kloppy_path = os.path.join(OUTPUT_DIR, "kloppy_normalized_8650.parquet")
+        if not os.path.exists(kloppy_path):
+            raise FileNotFoundError("Kloppy data missing. Please run unify_kloppy.py first.")
+        df = pd.read_parquet(kloppy_path)
+        teams = df["team"].dropna().unique().tolist()
+        players = df["player"].dropna().unique().tolist()
+
+    if len(teams) < 2:
+        teams = [*teams, "Opponent FC"]
+
+    current_state = "KICK_OFF"
+    possession_idx = 0
+    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot (120x80 pitch)
+    sim_start = datetime.now(timezone.utc)  # noqa: UP017
+    clock_sec = 0.0
+    delta_sec = 0.0
+
+    stream: list[dict] = []
     for i in range(1, num_events + 1):
-        # Walk logic bound between 0.0 and 1.0
-        current_x = max(0.0, min(1.0, current_x + random.uniform(-0.15, 0.2)))
-        current_y = max(0.0, min(1.0, current_y + random.uniform(-0.1, 0.1)))
-        
-        # Scale to standard 120x80 pitch
-        pitch_x = round(current_x * 120, 1)
-        pitch_y = round(current_y * 80, 1)
-        
+        team_id = teams[possession_idx]
+        player_id = random.choice(players)
+
         event = SyntheticMatchEvent(
+            timestamp=(sim_start + timedelta(seconds=clock_sec)).isoformat(),
+            match_clock_sec=round(clock_sec, 2),
+            time_delta_sec=delta_sec,
             event_id=i,
             event_type=current_state,
-            team_id=random.choice(real_teams),
-            player_id=random.choice(real_players),
-            start_x=pitch_x,
-            start_y=pitch_y,
-            pressure_index=round(random.uniform(0, 100), 2)
+            team_id=team_id,
+            player_id=player_id,
+            start_x=round(pitch_x, 1),
+            start_y=round(pitch_y, 1),
+            pressure_index=round(random.uniform(0, 100), 2),
         )
-        
-        # Append end coordinates for movement events
-        if current_state in ['PASS', 'CARRY', 'SHOT']:
-            event.end_x = max(0.0, min(120.0, round(pitch_x + random.uniform(-20, 30), 1)))
-            event.end_y = max(0.0, min(80.0, round(pitch_y + random.uniform(-15, 15), 1)))
-            
-        if current_state == 'PASS':
-            event.outcome = random.choices(['Successful', 'Incomplete', 'Intercepted'], weights=[0.8, 0.1, 0.1])[0]
-        elif current_state == 'SHOT':
-            event.outcome = random.choices(['Goal', 'Saved', 'Off Target'], weights=[0.1, 0.6, 0.3])[0]
+
+        # 1. Determine spatial end coordinates & outcome-aligned next state
+        if current_state in {"PASS", "CARRY", "FREE_KICK", "THROW_IN", "CORNER", "GOAL_KICK"}:
+            dx = random.uniform(5.0, 28.0) if current_state in {"GOAL_KICK", "CORNER"} else random.uniform(-12.0, 24.0)
+            dy = random.uniform(-16.0, 16.0)
+            event.end_x = max(0.0, min(120.0, round(pitch_x + dx, 1)))
+            event.end_y = max(0.0, min(80.0, round(pitch_y + dy, 1)))
+            pitch_x, pitch_y = event.end_x, event.end_y
+
+            if current_state == "PASS":
+                event.outcome = random.choices(["Successful", "Incomplete", "Intercepted"], weights=[0.80, 0.12, 0.08])[0]
+                if event.outcome == "Intercepted":
+                    possession_idx = 1 - possession_idx
+            next_state = _choose_weighted_next(current_state)
+
+        elif current_state == "SHOT":
+            event.end_x = 120.0
+            event.end_y = round(random.uniform(34.0, 46.0), 1)
+            event.outcome = random.choices(["Goal", "Saved", "Off Target"], weights=[0.11, 0.54, 0.35])[0]
+            # Strict causality: outcome dictates exact next state
+            if event.outcome == "Goal":
+                next_state = "GOAL"
+            elif event.outcome == "Saved":
+                next_state = "SAVE"
+                possession_idx = 1 - possession_idx
+            else:
+                next_state = "OUT_OF_BOUNDS"
+                possession_idx = 1 - possession_idx
+            pitch_x, pitch_y = event.end_x, event.end_y
+
+        elif current_state == "PENALTY":
+            event.end_x = 120.0
+            event.end_y = round(random.uniform(36.0, 44.0), 1)
+            event.outcome = random.choices(["Goal", "Saved"], weights=[0.76, 0.24])[0]
+            if event.outcome == "Goal":
+                next_state = "GOAL"
+            else:
+                next_state = "SAVE"
+                possession_idx = 1 - possession_idx
+            pitch_x, pitch_y = event.end_x, event.end_y
+
+        elif current_state == "FOUL":
+            # Spatial guardrail: penalty ONLY if foul occurs inside defending 18-yard box
+            in_penalty_box = pitch_x >= 102.0 and 18.0 <= pitch_y <= 62.0
+            if in_penalty_box:
+                next_state = "PENALTY"
+                pitch_x, pitch_y = 108.0, 40.0
+            else:
+                next_state = "FREE_KICK"
+
+        elif current_state == "GOAL":
+            # Deterministic reset: conceding team kicks off at center spot
+            next_state = "KICK_OFF"
+            possession_idx = 1 - possession_idx
+            pitch_x, pitch_y = 60.0, 40.0
+
+        elif current_state == "OUT_OF_BOUNDS":
+            next_state = _choose_weighted_next("OUT_OF_BOUNDS")
+            if next_state == "CORNER":
+                pitch_x, pitch_y = 120.0, random.choice([0.0, 80.0])
+            elif next_state == "GOAL_KICK":
+                pitch_x, pitch_y = 6.0, 40.0
+            else:
+                pitch_y = 0.0 if pitch_y < 40.0 else 80.0
+
+        else:
+            next_state = _choose_weighted_next(current_state)
 
         stream.append(event.model_dump())
-        current_state = random.choice(transitions[current_state])
-        
-    output_path = os.path.join(OUTPUT_DIR, "live_synthetic_stream.json")
-    with open(output_path, "w") as f:
-        json.dump(stream, f, indent=4)
-        
-    print(f"Generated {num_events} data-driven synthetic events.")
+
+        # Advance simulated match clock using log-normal inter-event delay
+        delta_sec = sample_time_delta(next_state)
+        clock_sec += delta_sec
+        current_state = next_state
+
+    if save_json:
+        output_path = os.path.join(OUTPUT_DIR, "live_synthetic_stream.json")
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(stream, f, indent=4)
+        print(f"Generated {num_events} data-driven synthetic events ({round(clock_sec / 60, 1)} match mins).")
+
+    return stream
+
 
 if __name__ == "__main__":
     generate_synthetic_stream()
