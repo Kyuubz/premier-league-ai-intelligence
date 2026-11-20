@@ -1,8 +1,10 @@
 import itertools
 
+import pandas as pd
 import pytest
 from pydantic import ValidationError
 
+import scripts.generator as gen_module
 from scripts.generator import SyntheticMatchEvent, generate_synthetic_stream
 
 
@@ -36,6 +38,24 @@ def test_synthetic_match_event_rejects_invalid_types():
         )
 
 
+def test_parameterized_match_id_loads_matching_parquet(tmp_path, monkeypatch):
+    sample_df = pd.DataFrame(
+        [
+            {"team": "Croatia", "player": "Luka Modric"},
+            {"team": "England", "player": "Jordan Henderson"},
+        ]
+    )
+    parquet_path = tmp_path / "kloppy_normalized_9999.parquet"
+    sample_df.to_parquet(parquet_path, index=False)
+
+    monkeypatch.setattr(gen_module, "OUTPUT_DIR", str(tmp_path))
+    events = generate_synthetic_stream(num_events=25, match_id=9999, save_json=False)
+
+    assert len(events) == 25
+    assert all(e["match_id"] == "SYNTH-9999" for e in events)
+    assert {e["team_id"] for e in events}.issubset({"Croatia", "England"})
+
+
 def test_causal_transitions_and_monotonic_timing():
     rosters = {
         "England": ["Harry Kane", "Raheem Sterling"],
@@ -49,29 +69,29 @@ def test_causal_transitions_and_monotonic_timing():
     assert len(events) == 500
     assert events[0]["player_id"] in rosters[events[0]["team_id"]]
 
-    # Ball should flow across the pitch rather than getting pinned at the goal line
+    # Ball should flow across the pitch 
     pinned_ratio = sum(e["start_x"] >= 115.0 for e in events) / len(events)
     assert pinned_ratio < 0.15
 
     for prev, curr in itertools.pairwise(events):
-        # 0. Player strictly belongs to the team in possession
+        # 0. Player  belongs to the team in possession
         assert curr["player_id"] in rosters[curr["team_id"]]
 
-        # 1. Match clock strictly increases
+        # 1. Match clock increases
         assert curr["match_clock_sec"] > prev["match_clock_sec"]
         assert curr["time_delta_sec"] >= 0.2
 
-        # 2. Pitch coordinates stay within 120x80 bounds
+        # 2. Pitch coordinates stay within bounds
         assert 0.0 <= curr["start_x"] <= 120.0
         assert 0.0 <= curr["start_y"] <= 80.0
 
-        # 3. Intercepted passes flip possession and mirror pitch coordinates
+        # 3. Intercepted passes flip possession 
         if prev["event_type"] == "PASS" and prev["outcome"] == "Intercepted":
             assert curr["team_id"] != prev["team_id"]
             assert curr["start_x"] == pytest.approx(120.0 - prev["end_x"])
             assert curr["start_y"] == pytest.approx(80.0 - prev["end_y"])
 
-        # 4. Domain invariants: causal sequences
+        # 4.Causal sequences
         if curr["event_type"] == "GOAL":
             assert prev["event_type"] in {"SHOT", "PENALTY"}
             assert prev["outcome"] == "Goal"
