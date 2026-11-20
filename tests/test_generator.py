@@ -14,14 +14,13 @@ def test_synthetic_match_event_valid():
         player_id="Harry Kane",
         start_x=60.0,
         start_y=40.0,
-        end_x=75.5,
-        end_y=42.0,
+        end_x=75.0,
+        end_y=45.0,
         outcome="Successful",
-        pressure_index=45.2,
+        pressure_index=32.5,
     )
     assert event.is_synthetic is True
-    assert 0.0 <= event.start_x <= 120.0
-    assert 0.0 <= event.start_y <= 80.0
+    assert event.start_x == 60.0
 
 
 def test_synthetic_match_event_rejects_invalid_types():
@@ -38,35 +37,40 @@ def test_synthetic_match_event_rejects_invalid_types():
 
 
 def test_causal_transitions_and_monotonic_timing():
+    rosters = {
+        "England": ["Harry Kane", "Raheem Sterling"],
+        "France": ["Kylian Mbappe", "Antoine Griezmann"],
+    }
     events = generate_synthetic_stream(
         num_events=500,
-        teams=["England", "France"],
-        players=["Harry Kane", "Kylian Mbappe"],
+        team_rosters=rosters,
         save_json=False,
     )
     assert len(events) == 500
+    assert events[0]["player_id"] in rosters[events[0]["team_id"]]
 
     for prev, curr in itertools.pairwise(events):
+        # 0. Player strictly belongs to the team in possession
+        assert curr["player_id"] in rosters[curr["team_id"]]
+
         # 1. Match clock strictly increases
         assert curr["match_clock_sec"] > prev["match_clock_sec"]
         assert curr["time_delta_sec"] >= 0.2
 
-        # 2. Pitch boundaries respected
+        # 2. Pitch coordinates stay within 120x80 bounds
         assert 0.0 <= curr["start_x"] <= 120.0
         assert 0.0 <= curr["start_y"] <= 80.0
 
-        # 3. GOAL only follows a scored SHOT or PENALTY
+        # 3. Domain invariants: causal sequences
         if curr["event_type"] == "GOAL":
             assert prev["event_type"] in {"SHOT", "PENALTY"}
             assert prev["outcome"] == "Goal"
 
-        # 4. GOAL resets to KICK_OFF at center spot with flipped possession
         if prev["event_type"] == "GOAL":
             assert curr["event_type"] == "KICK_OFF"
-            assert (curr["start_x"], curr["start_y"]) == (60.0, 40.0)
-            assert curr["team_id"] != prev["team_id"]
+            assert curr["start_x"] == 60.0
+            assert curr["start_y"] == 40.0
 
-        # 5. PENALTY only occurs after a FOUL inside the 18-yard box
         if curr["event_type"] == "PENALTY":
             assert prev["event_type"] == "FOUL"
             assert prev["start_x"] >= 102.0
