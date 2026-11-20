@@ -30,7 +30,7 @@ class SyntheticMatchEvent(BaseModel):
     is_synthetic: bool = True
 
 
-# Weighted causal transitions
+# Weighted causal transitions: state -> {next_state: weight}
 WEIGHTED_TRANSITIONS: dict[str, dict[str, float]] = {
     "KICK_OFF": {"PASS": 0.92, "CARRY": 0.08},
     "PASS": {
@@ -53,7 +53,7 @@ WEIGHTED_TRANSITIONS: dict[str, dict[str, float]] = {
     "GOAL_KICK": {"PASS": 0.90, "CARRY": 0.10},
 }
 
-# Log-normal timing parameters
+# Log-normal timing parameters: (mean_seconds, sigma) keyed by the NEXT event
 EVENT_DELAY_PARAMS: dict[str, tuple[float, float]] = {
     "PASS": (2.2, 0.45),
     "CARRY": (1.8, 0.40),
@@ -82,6 +82,11 @@ def sample_time_delta(next_event: str) -> float:
 def _choose_weighted_next(state: str) -> str:
     options = WEIGHTED_TRANSITIONS[state]
     return random.choices(list(options.keys()), weights=list(options.values()), k=1)[0]
+
+
+def _flip_pitch_coords(x: float, y: float) -> tuple[float, float]:
+    """Mirror 120x80 coordinates when possession changes between teams."""
+    return round(120.0 - x, 1), round(80.0 - y, 1)
 
 
 def generate_synthetic_stream(
@@ -118,7 +123,7 @@ def generate_synthetic_stream(
 
     current_state = "KICK_OFF"
     possession_idx = 0
-    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot
+    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot (120x80 pitch)
     sim_start = datetime.now(timezone.utc)  # noqa: UP017
     clock_sec = 0.0
     delta_sec = 0.0
@@ -142,7 +147,7 @@ def generate_synthetic_stream(
             pressure_index=round(random.uniform(0, 100), 2),
         )
 
-        # Determine end coordinates 
+        # 1. Determine spatial end coordinates & outcome-aligned next state
         if current_state in {"PASS", "CARRY", "FREE_KICK", "THROW_IN", "CORNER", "GOAL_KICK"}:
             dx = (
                 random.uniform(5.0, 28.0)
@@ -161,7 +166,14 @@ def generate_synthetic_stream(
                 )[0]
                 if event.outcome == "Intercepted":
                     possession_idx = 1 - possession_idx
+                    pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
             next_state = _choose_weighted_next(current_state)
+
+        elif current_state == "DUEL":
+            if random.random() < 0.50:
+                possession_idx = 1 - possession_idx
+                pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
+            next_state = _choose_weighted_next("DUEL")
 
         elif current_state == "SHOT":
             event.end_x = 120.0
@@ -170,16 +182,17 @@ def generate_synthetic_stream(
                 ["Goal", "Saved", "Off Target"],
                 weights=[0.11, 0.54, 0.35],
             )[0]
-            # Outcome dictates exact next state
             if event.outcome == "Goal":
                 next_state = "GOAL"
+                pitch_x, pitch_y = event.end_x, event.end_y
             elif event.outcome == "Saved":
                 next_state = "SAVE"
                 possession_idx = 1 - possession_idx
+                pitch_x, pitch_y = 6.0, round(80.0 - event.end_y, 1)
             else:
-                next_state = "OUT_OF_BOUNDS"
+                next_state = "GOAL_KICK"
                 possession_idx = 1 - possession_idx
-            pitch_x, pitch_y = event.end_x, event.end_y
+                pitch_x, pitch_y = 6.0, 40.0
 
         elif current_state == "PENALTY":
             event.end_x = 120.0
@@ -187,13 +200,14 @@ def generate_synthetic_stream(
             event.outcome = random.choices(["Goal", "Saved"], weights=[0.76, 0.24])[0]
             if event.outcome == "Goal":
                 next_state = "GOAL"
+                pitch_x, pitch_y = event.end_x, event.end_y
             else:
                 next_state = "SAVE"
                 possession_idx = 1 - possession_idx
-            pitch_x, pitch_y = event.end_x, event.end_y
+                pitch_x, pitch_y = 6.0, round(80.0 - event.end_y, 1)
 
         elif current_state == "FOUL":
-            #penalty ONLY if foul occurs inside defending box
+            # Spatial guardrail: penalty ONLY if foul occurs inside defending 18-yard box
             in_penalty_box = pitch_x >= 102.0 and 18.0 <= pitch_y <= 62.0
             if in_penalty_box:
                 next_state = "PENALTY"
@@ -202,7 +216,7 @@ def generate_synthetic_stream(
                 next_state = "FREE_KICK"
 
         elif current_state == "GOAL":
-            # Conceding team kicks off at center spot
+            # Deterministic reset: conceding team kicks off at center spot
             next_state = "KICK_OFF"
             possession_idx = 1 - possession_idx
             pitch_x, pitch_y = 60.0, 40.0
@@ -212,8 +226,12 @@ def generate_synthetic_stream(
             if next_state == "CORNER":
                 pitch_x, pitch_y = 120.0, random.choice([0.0, 80.0])
             elif next_state == "GOAL_KICK":
+                possession_idx = 1 - possession_idx
                 pitch_x, pitch_y = 6.0, 40.0
             else:
+                if random.random() < 0.50:
+                    possession_idx = 1 - possession_idx
+                    pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
                 pitch_y = 0.0 if pitch_y < 40.0 else 80.0
 
         else:
@@ -221,7 +239,7 @@ def generate_synthetic_stream(
 
         stream.append(event.model_dump())
 
-        # Simulated match clock
+        # Advance simulated match clock using log-normal inter-event delay
         delta_sec = sample_time_delta(next_state)
         clock_sec += delta_sec
         current_state = next_state

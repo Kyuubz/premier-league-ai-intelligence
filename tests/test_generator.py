@@ -49,6 +49,10 @@ def test_causal_transitions_and_monotonic_timing():
     assert len(events) == 500
     assert events[0]["player_id"] in rosters[events[0]["team_id"]]
 
+    # Ball should flow across the pitch rather than getting pinned at the goal line
+    pinned_ratio = sum(e["start_x"] >= 115.0 for e in events) / len(events)
+    assert pinned_ratio < 0.15
+
     for prev, curr in itertools.pairwise(events):
         # 0. Player strictly belongs to the team in possession
         assert curr["player_id"] in rosters[curr["team_id"]]
@@ -61,7 +65,13 @@ def test_causal_transitions_and_monotonic_timing():
         assert 0.0 <= curr["start_x"] <= 120.0
         assert 0.0 <= curr["start_y"] <= 80.0
 
-        # 3. Domain invariants: causal sequences
+        # 3. Intercepted passes flip possession and mirror pitch coordinates
+        if prev["event_type"] == "PASS" and prev["outcome"] == "Intercepted":
+            assert curr["team_id"] != prev["team_id"]
+            assert curr["start_x"] == pytest.approx(120.0 - prev["end_x"])
+            assert curr["start_y"] == pytest.approx(80.0 - prev["end_y"])
+
+        # 4. Domain invariants: causal sequences
         if curr["event_type"] == "GOAL":
             assert prev["event_type"] in {"SHOT", "PENALTY"}
             assert prev["outcome"] == "Goal"
