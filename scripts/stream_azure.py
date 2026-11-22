@@ -1,78 +1,71 @@
+import argparse
 import json
 import os
 import time
 
 from azure.eventhub import EventData, EventHubProducerClient
 from dotenv import load_dotenv
-from kloppy import statsbomb
+
+try:
+    from scripts.generator import generate_synthetic_stream
+except ImportError:
+    from generator import generate_synthetic_stream
 
 load_dotenv(override=True)
 CONNECTION_STR = os.getenv("EVENT_HUB_CONNECTION_STR")
 EVENT_HUB_NAME = os.getenv("EVENT_HUB_NAME")
 
-CORE_EVENTS = ["PASS", "CARRY", "SHOT", "FOUL", "FREE_KICK", "PENALTY", "CORNER", "SAVE", "GOAL", "DUEL"]
+DEFAULT_SPEED_MULTIPLIER = 4.0
+MAX_SLEEP_SECONDS = 1.2  # Prevent long dead-ball pauses from stalling the live feed
 
-# Jump directly into the buildup for Perišić's 28th-minute goal
-START_MINUTE = 26.8  
-SPEED_MULTIPLIER = 4.0 
-MAX_SLEEP_SECONDS = 1.2  # CLOUD-NATIVE CLAMP: Never allow dead-ball pauses to freeze the feed
 
-def start_streaming():
+def format_match_clock(clock_sec: float) -> str:
+    mins, secs = divmod(int(clock_sec), 60)
+    return f"{mins:02d}:{secs:02d}"
+
+
+def start_streaming(
+    match_id: int = 8650,
+    num_events: int = 100,
+    speed_multiplier: float = DEFAULT_SPEED_MULTIPLIER,
+) -> None:
+    if not CONNECTION_STR or not EVENT_HUB_NAME:
+        raise ValueError("Missing EVENT_HUB_CONNECTION_STR or EVENT_HUB_NAME in .env")
+
+    events = generate_synthetic_stream(
+        num_events=num_events,
+        match_id=match_id,
+        save_json=True,
+    )
+
     producer = EventHubProducerClient.from_connection_string(
         conn_str=CONNECTION_STR,
-        eventhub_name=EVENT_HUB_NAME
+        eventhub_name=EVENT_HUB_NAME,
     )
-    
-    print("Loading Match 8658 via Kloppy...")
-    dataset = statsbomb.load_open_data(match_id="8658") 
-    start_seconds_target = START_MINUTE * 60
-    
+
     with producer:
-        print(f"Broadcasting live match stream from {int(START_MINUTE)}:{int((START_MINUTE%1)*60):02d}...")
-        previous_time = None
-        
-        for event in dataset.events:
-            if not event.player:
-                continue
-                
-            event_type = event.event_name.upper().replace(" ", "_")
-            if not any(core in event_type for core in CORE_EVENTS):
-                continue
-                
-            period = event.period.id
-            period_offset = (period - 1) * 45 * 60 
-            absolute_seconds = period_offset + event.timestamp.total_seconds()
-            
-            if absolute_seconds < start_seconds_target:
-                continue
-            
-            if previous_time is not None:
-                actual_delay = absolute_seconds - previous_time
-                if actual_delay > 0:
-                    # Apply speed multiplier AND clamp to avoid 15-second dead-ball freezes
-                    sleep_time = min(actual_delay / SPEED_MULTIPLIER, MAX_SLEEP_SECONDS)
-                    time.sleep(sleep_time)
-            
-            previous_time = absolute_seconds
-            
-            minute = int(absolute_seconds // 60)
-            second = int(absolute_seconds % 60)
-            time_str = f"{minute:02d}:{second:02d}"
-            
-            event_data = {
-                "match_time": time_str,
-                "event_type": event_type,
-                "player_id": event.player.name,
-                "team_id": event.team.name,
-                "x": round(event.coordinates.x, 2) if event.coordinates else 0.0,
-                "y": round(event.coordinates.y, 2) if event.coordinates else 0.0
-            }
-            
+        print(f"Broadcasting {len(events)} synthetic events for match {match_id} to Azure Event Hub...")
+        for event in events:
+            delta_sec = float(event.get("time_delta_sec", 0.0))
+            if delta_sec > 0 and speed_multiplier > 0:
+                sleep_time = min(delta_sec / speed_multiplier, MAX_SLEEP_SECONDS)
+                time.sleep(sleep_time)
+
             event_batch = producer.create_batch()
-            event_batch.add(EventData(json.dumps(event_data)))
+            event_batch.add(EventData(json.dumps(event)))
             producer.send_batch(event_batch)
-            
-            print(f"[{time_str}] Broadcasted: {event_data['event_type']} by {event_data['player_id']} (X:{event_data['x']}, Y:{event_data['y']})")
+
+            clock_str = format_match_clock(float(event.get("match_clock_sec", 0.0)))
+            print(
+                f"[{clock_str}] Broadcasted {event['event_type']} by {event['player_id']} "
+                f"({event['team_id']}) at ({event['start_x']}, {event['start_y']})"
+            )
+
 
 if __name__ == "__main__":
-    start_streaming()
+    parser = argparse.ArgumentParser(description="Stream synthetic football events to Azure Event Hub.")
+    parser.add_argument("--match-id", type=int, default=8650, help="StatsBomb open-data match ID")
+    parser.add_argument("--num-events", type=int, default=100, help="Number of events to stream")
+    parser.add_argument("--speed", type=float, default=DEFAULT_SPEED_MULTIPLIER, help="Playback speed multiplier")
+    args = parser.parse_args()
+    start_streaming(match_id=args.match_id, num_events=args.num_events, speed_multiplier=args.speed)
