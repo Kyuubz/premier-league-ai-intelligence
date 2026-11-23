@@ -1,0 +1,36 @@
+from scripts.consumer_state import run_tactical_debate, update_match_state
+from scripts.generator import generate_synthetic_stream
+
+
+def test_consumer_parses_generated_synthetic_events():
+    rosters = {
+        "England": ["Harry Kane", "Declan Rice"],
+        "Croatia": ["Luka Modric", "Ivan Perisic"],
+    }
+    events = generate_synthetic_stream(
+        num_events=10,
+        match_id=8658,
+        team_rosters=rosters,
+        save_json=False,
+    )
+
+    for event in events:
+        state = update_match_state(event)
+        assert state["match_id"] == "SYNTH-8658"
+        assert state["last_event"] == event["event_type"]
+        assert state["active_player"] == event["player_id"]
+        assert state["team_in_possession"] == event["team_id"]
+        assert state["pitch_coords"] == (event["start_x"], event["start_y"])
+        assert ":" in state["current_minute"]
+
+
+def test_tactical_debate_fallback_without_api_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    verdict = run_tactical_debate(
+        {
+            "team_in_possession": "England",
+            "last_event": "SHOT",
+        }
+    )
+    assert "SYSTEM FALLBACK" in verdict
+    assert "England" in verdict
