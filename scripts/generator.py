@@ -95,12 +95,42 @@ def _flip_pitch_coords(x: float, y: float) -> tuple[float, float]:
     return round(120.0 - x, 1), round(80.0 - y, 1)
 
 
+def _infer_goalkeepers(df: pd.DataFrame, team_rosters: dict[str, list[str]]) -> dict[str, str]:
+    valid_df = df.dropna(subset=["team", "player"])
+    valid_df = valid_df[valid_df["player"] != "Unknown"]
+    goalkeepers: dict[str, str] = {}
+
+    for team, roster in team_rosters.items():
+        if not roster:
+            continue
+        team_events = valid_df[valid_df["team"] == team]
+        gk_events = (
+            team_events[team_events["event_type"] == "GOALKEEPER"]
+            if "event_type" in team_events.columns
+            else pd.DataFrame()
+        )
+        if not gk_events.empty:
+            goalkeepers[team] = str(gk_events["player"].mode().iloc[0])
+            continue
+
+        if "x_norm" in team_events.columns and not team_events.empty:
+            counts = team_events["player"].value_counts()
+            frequent = counts[counts >= 3].index
+            sub = team_events[team_events["player"].isin(frequent)] if len(frequent) > 0 else team_events
+            goalkeepers[team] = str(sub.groupby("player")["x_norm"].mean().idxmin())
+        else:
+            goalkeepers[team] = roster[0]
+
+    return goalkeepers
+
+
 def generate_synthetic_stream(
     num_events: int = 100,
     match_id: int = 8650,
     teams: list[str] | None = None,
     players: list[str] | None = None,
     team_rosters: dict[str, list[str]] | None = None,
+    goalkeepers: dict[str, str] | None = None,
     save_json: bool = True,
 ) -> list[dict]:
     if team_rosters is None:
@@ -122,6 +152,8 @@ def generate_synthetic_stream(
                 .to_dict()
             )
             teams = list(team_rosters.keys())
+            if goalkeepers is None:
+                goalkeepers = _infer_goalkeepers(valid_df, team_rosters)
         else:
             team_rosters = {team: players for team in teams}
     elif teams is None:
@@ -131,10 +163,18 @@ def generate_synthetic_stream(
         teams = [*teams, "Opponent FC"]
         team_rosters.setdefault("Opponent FC", ["Opponent Player"])
 
+    if goalkeepers is None:
+        goalkeepers = {team: roster[0] for team, roster in team_rosters.items() if roster}
+
+    outfield_rosters = {
+        team: [p for p in roster if p != goalkeepers.get(team)] or roster
+        for team, roster in team_rosters.items()
+    }
+
     synth_match_id = f"SYNTH-{match_id}"
     current_state = "KICK_OFF"
     possession_idx = 0
-    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot (120x80 pitch)
+    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot 
     sim_start = datetime.now(timezone.utc)  # noqa: UP017
     clock_sec = 0.0
     delta_sec = 0.0
@@ -143,7 +183,13 @@ def generate_synthetic_stream(
     for i in range(1, num_events + 1):
         team_id = teams[possession_idx]
         roster = team_rosters.get(team_id) or ["Unknown Player"]
-        player_id = random.choice(roster)
+        gk_id = goalkeepers.get(team_id)
+        outfield = outfield_rosters.get(team_id) or roster
+
+        if current_state in {"SAVE", "GOAL_KICK"} or current_state in {"PASS", "FREE_KICK"} and pitch_x <= 18.0 and random.random() < 0.35:
+            player_id = gk_id or random.choice(roster)
+        else:
+            player_id = random.choice(outfield)
 
         event = SyntheticMatchEvent(
             match_id=synth_match_id,
@@ -159,7 +205,7 @@ def generate_synthetic_stream(
             pressure_index=round(random.uniform(0, 100), 2),
         )
 
-        #Determine end coordinates & outcome-aligned next state
+        #Determine end coordinates & next state
         if current_state in {"PASS", "CARRY", "FREE_KICK", "THROW_IN", "CORNER", "GOAL_KICK"}:
             dx = (
                 random.uniform(5.0, 28.0)
@@ -228,7 +274,7 @@ def generate_synthetic_stream(
                 next_state = "FREE_KICK"
 
         elif current_state == "GOAL":
-            #Conceding team kicks off at center spot
+            #Conceding team kicks off
             next_state = "KICK_OFF"
             possession_idx = 1 - possession_idx
             pitch_x, pitch_y = 60.0, 40.0

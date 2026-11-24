@@ -55,25 +55,36 @@ def test_parameterized_match_id_loads_matching_parquet(tmp_path, monkeypatch):
     assert all(e["match_id"] == "SYNTH-9999" for e in events)
     assert {e["team_id"] for e in events}.issubset({"Croatia", "England"})
 
-
 def test_causal_transitions_and_monotonic_timing():
     rosters = {
-        "England": ["Harry Kane", "Raheem Sterling"],
-        "France": ["Kylian Mbappe", "Antoine Griezmann"],
+        "England": ["Jordan Pickford", "Harry Kane", "Raheem Sterling"],
+        "France": ["Hugo Lloris", "Kylian Mbappe", "Antoine Griezmann"],
     }
+    goalkeepers = {"England": "Jordan Pickford", "France": "Hugo Lloris"}
     events = generate_synthetic_stream(
         num_events=500,
         team_rosters=rosters,
+        goalkeepers=goalkeepers,
         save_json=False,
     )
     assert len(events) == 500
     assert events[0]["player_id"] in rosters[events[0]["team_id"]]
 
-    # Ball should flow across the pitch 
+    # Ball should flow across the pitch rather than getting pinned at the goal line
     pinned_ratio = sum(e["start_x"] >= 115.0 for e in events) / len(events)
     assert pinned_ratio < 0.15
 
+    gk_names = set(goalkeepers.values())
+    for event in events:
+        if event["event_type"] in {"SAVE", "GOAL_KICK"}:
+            assert event["player_id"] == goalkeepers[event["team_id"]]
+        elif event["event_type"] in {"SHOT", "CARRY", "DUEL", "PRESSURE", "FOUL", "THROW_IN", "CORNER", "PENALTY"}:
+            assert event["player_id"] not in gk_names
+
     for prev, curr in itertools.pairwise(events):
+
+
+   
         # 0. Player  belongs to the team in possession
         assert curr["player_id"] in rosters[curr["team_id"]]
 
