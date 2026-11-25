@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Inside the Game — Live 2D Tactical Radar</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: #0b0f19; color: #f1f5f9; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #131b2e; border: 1px solid #24304d; border-radius: 12px; padding: 14px 22px;
+    }
+    .scorebox { font-size: 1.5rem; font-weight: 700; letter-spacing: 0.5px; }
+    .clock { background: #10b981; color: #052e16; font-weight: 800; padding: 4px 12px; border-radius: 999px; font-size: 1rem; }
+    .main { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+    .card { background: #131b2e; border: 1px solid #24304d; border-radius: 12px; padding: 16px; }
+    canvas { width: 100%; height: auto; border-radius: 8px; display: block; background: #14532d; }
+    .poss-bar { height: 10px; border-radius: 999px; background: #3b82f6; overflow: hidden; margin-top: 10px; display: flex; }
+    .poss-home { background: #ef4444; height: 100%; transition: width 0.3s ease; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 6px; font-size: 0.78rem; font-weight: 700; background: #1e293b; color: #38bdf8; }
+    .verdict-box { background: linear-gradient(135deg, #1e1b4b, #172554); border: 1px solid #4f46e5; border-radius: 10px; padding: 14px; margin-top: 10px; }
+    .agent-row { font-size: 0.85rem; color: #cbd5e1; margin-top: 8px; line-height: 1.4; }
+    .feed { list-style: none; margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 0.83rem; color: #94a3b8; }
+    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; text-align: center; }
+    .stat-pill { background: #0f172a; padding: 8px; border-radius: 8px; border: 1px solid #1e293b; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <span class="badge" id="match-id">WAITING FOR STREAM</span>
+      <span style="margin-left:10px; color:#94a3b8; font-size:0.9rem;">120×80 Normalized Pitch Telemetry</span>
+    </div>
+    <div class="scorebox" id="scoreboard">Home 0 — 0 Away</div>
+    <div class="clock" id="clock">00:00</div>
+  </div>
+
+  <div class="main">
+    <div class="card">
+      <canvas id="pitch" width="960" height="640"></canvas>
+      <div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-top:10px;">
+        <span id="poss-left">Team A: 50%</span>
+        <span>Possession Share</span>
+        <span id="poss-right">Team B: 50%</span>
+      </div>
+      <div class="poss-bar"><div class="poss-home" id="poss-bar-fill" style="width:50%"></div></div>
+      <div class="stats-grid" id="stats-grid"></div>
+    </div>
+
+    <div class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
+      <div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3>AI Tactical War Room</h3>
+          <span class="badge" id="last-event">IDLE</span>
+        </div>
+        <div class="verdict-box">
+          <div style="font-size:0.75rem; text-transform:uppercase; color:#a5b4fc; font-weight:700;">Host Synthesizer Verdict</div>
+          <div id="verdict" style="margin-top:6px; font-size:0.95rem; line-height:1.45;">Waiting for high-impact event (Shot, Goal, Save, Set Piece)...</div>
+          <div class="agent-row" id="atk-arg"></div>
+          <div class="agent-row" id="def-arg"></div>
+        </div>
+
+        <h4 style="margin-top:16px; font-size:0.9rem; color:#cbd5e1;">Live Buildup Feed</h4>
+        <ul class="feed" id="feed"></ul>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('pitch');
+    const ctx = canvas.getContext('2d');
+    const SCALE = 8; // 120 * 8 = 960, 80 * 8 = 640
+    let trail = [];
+    let currentBall = { x: 60, y: 40, color: '#ef4444', label: '', endX: null, endY: null };
+    let targetBall = { x: 60, y: 40, color: '#ef4444', label: '', endX: null, endY: null };
+
+    function toBroadcastCoords(rawX, rawY, teamIdx) {
+      // Home (teamIdx 0) attacks Left->Right; Away (teamIdx 1) attacks Right->Left
+      return teamIdx === 1 ? [120 - rawX, 80 - rawY] : [rawX, rawY];
+    }
+
+    function drawPitch() {
+      ctx.fillStyle = '#15803d';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Subtle grass stripes
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      for (let x = 0; x < 120; x += 12) ctx.fillRect(x * SCALE, 0, 6 * SCALE, canvas.height);
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 2;
+
+      // Outer boundary & halfway line
+      ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
+      ctx.beginPath(); ctx.moveTo(60 * SCALE, 0); ctx.lineTo(60 * SCALE, 80 * SCALE); ctx.stroke();
+
+      // Center circle & spot
+      ctx.beginPath(); ctx.arc(60 * SCALE, 40 * SCALE, 10 * SCALE, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(60 * SCALE, 40 * SCALE, 3, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+
+      // Penalty boxes (18 x 44) & 6-yard boxes (6 x 20)
+      ctx.strokeRect(0, 18 * SCALE, 18 * SCALE, 44 * SCALE);
+      ctx.strokeRect(102 * SCALE, 18 * SCALE, 18 * SCALE, 44 * SCALE);
+      ctx.strokeRect(0, 30 * SCALE, 6 * SCALE, 20 * SCALE);
+      ctx.strokeRect(114 * SCALE, 30 * SCALE, 6 * SCALE, 20 * SCALE);
+    }
+
+    function renderFrame() {
+      drawPitch();
+
+      // Smoothly glide ball toward target position
+      currentBall.x += (targetBall.x - currentBall.x) * 0.25;
+      currentBall.y += (targetBall.y - currentBall.y) * 0.25;
+
+      // Draw recent trail
+      trail.forEach((pt, idx) => {
+        ctx.beginPath();
+        ctx.arc(pt.x * SCALE, pt.y * SCALE, 5, 0, Math.PI * 2);
+        ctx.fillStyle = pt.color + Math.round(((idx + 1) / trail.length) * 140).toString(16).padStart(2, '0');
+        ctx.fill();
+      });
+
+      // Draw pass/shot vector if end_coords exist
+      if (targetBall.endX !== null && targetBall.endY !== null) {
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(currentBall.x * SCALE, currentBall.y * SCALE);
+        ctx.lineTo(targetBall.endX * SCALE, targetBall.endY * SCALE);
+        ctx.stroke();
+      }
+
+      // Active ball & player tag
+      ctx.beginPath();
+      ctx.arc(currentBall.x * SCALE, currentBall.y * SCALE, 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = targetBall.color;
+      ctx.stroke();
+
+      if (targetBall.label) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 13px Segoe UI, sans-serif';
+        ctx.fillText(
+          targetBall.label,
+          Math.min(currentBall.x * SCALE + 12, 720),
+          Math.max(currentBall.y * SCALE - 10, 18)
+        );
+      }
+
+      requestAnimationFrame(renderFrame);
+    }
+
+    let lastEventKey = '';
+    function renderState(s) {
+      if (!s || !s.match_id) return;
+
+      document.getElementById('match-id').textContent = s.match_id;
+      document.getElementById('clock').textContent = s.current_minute || '00:00';
+      document.getElementById('last-event').textContent = `${s.last_event || ''} ${s.outcome ? '(' + s.outcome + ')' : ''}`;
+
+      const teams = Object.keys(s.score || {});
+      if (teams.length >= 2) {
+        document.getElementById('scoreboard').textContent = `${teams[0]} ${s.score[teams[0]]} — ${s.score[teams[1]]} ${teams[1]}`;
+        const p0 = s.possession_pct[teams[0]] ?? 50;
+        const p1 = s.possession_pct[teams[1]] ?? 50;
+        document.getElementById('poss-left').textContent = `${teams[0]} (→): ${p0}%`;
+        document.getElementById('poss-right').textContent = `${teams[1]} (←): ${p1}%`;
+        document.getElementById('poss-bar-fill').style.width = `${p0}%`;
+
+        const st0 = s.stats[teams[0]] || {};
+        const st1 = s.stats[teams[1]] || {};
+        document.getElementById('stats-grid').innerHTML = `
+          <div class="stat-pill"><div style="font-size:0.75rem;color:#94a3b8;">SHOTS</div><strong>${st0.shots || 0} - ${st1.shots || 0}</strong></div>
+          <div class="stat-pill"><div style="font-size:0.75rem;color:#94a3b8;">PASSES</div><strong>${st0.passes || 0} - ${st1.passes || 0}</strong></div>
+          <div class="stat-pill"><div style="font-size:0.75rem;color:#94a3b8;">FOULS</div><strong>${st0.fouls || 0} - ${st1.fouls || 0}</strong></div>
+        `;
+      } else if (teams.length === 1) {
+        document.getElementById('scoreboard').textContent = `${teams[0]} ${s.score[teams[0]]}`;
+      }
+
+      if (s.latest_verdict) document.getElementById('verdict').textContent = s.latest_verdict;
+      if (s.latest_debate) {
+        document.getElementById('atk-arg').innerHTML = `<strong>⚔️ Attack:</strong> ${s.latest_debate.attack || ''}`;
+        document.getElementById('def-arg').innerHTML = `<strong>🛡️ Defense:</strong> ${s.latest_debate.defense || ''}`;
+      }
+
+      document.getElementById('feed').innerHTML = (s.recent_events || [])
+        .slice().reverse().map(ev => `<li>${ev}</li>`).join('');
+
+      if (s.pitch_coords) {
+        const teamIdx = teams.indexOf(s.team_in_possession);
+        const [bx, by] = toBroadcastCoords(s.pitch_coords[0], s.pitch_coords[1], teamIdx);
+        const color = teamIdx === 1 ? '#3b82f6' : '#ef4444';
+
+        let endX = null, endY = null;
+        if (s.end_coords) {
+          [endX, endY] = toBroadcastCoords(s.end_coords[0], s.end_coords[1], teamIdx);
+        }
+
+        const eventKey = `${s.current_minute}-${s.last_event}-${bx}-${by}`;
+        if (eventKey !== lastEventKey) {
+          lastEventKey = eventKey;
+          trail.push({ x: bx, y: by, color });
+          if (trail.length > 8) trail.shift();
+        }
+
+        targetBall = {
+          x: bx,
+          y: by,
+          color,
+          label: `${s.active_player} (${s.last_event})`,
+          endX,
+          endY
+        };
+      }
+    }
+
+    requestAnimationFrame(renderFrame);
+    setInterval(async () => {
+      try {
+        const res = await fetch('/api/state');
+        const data = await res.json();
+        renderState(data);
+      } catch (e) {}
+    }, 250);
+  </script>
+</body>
+</html>
