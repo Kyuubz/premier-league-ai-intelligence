@@ -16,7 +16,7 @@ CONNECTION_STR = os.getenv("EVENT_HUB_CONNECTION_STR")
 EVENT_HUB_NAME = os.getenv("EVENT_HUB_NAME")
 
 DEFAULT_SPEED_MULTIPLIER = 4.0
-MAX_SLEEP_SECONDS = 1.2  # Prevent long dead-ball pauses from stalling the live feed
+MAX_SLEEP_SECONDS = 1.2  # Prevent pauses from stalling the live feed
 
 
 def format_match_clock(clock_sec: float) -> str:
@@ -51,7 +51,8 @@ def start_streaming(
                 sleep_time = min(delta_sec / speed_multiplier, MAX_SLEEP_SECONDS)
                 time.sleep(sleep_time)
 
-            event_batch = producer.create_batch()
+            # Pin all events for this match to one partition so clock order stays intact
+            event_batch = producer.create_batch(partition_key=str(event.get("match_id", match_id)))
             event_batch.add(EventData(json.dumps(event)))
             producer.send_batch(event_batch)
 
