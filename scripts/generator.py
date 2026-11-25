@@ -85,10 +85,11 @@ def sample_time_delta(next_event: str) -> float:
     return round(max(0.2, random.lognormvariate(mu, sigma)), 2)
 
 
-def _choose_weighted_next(state: str) -> str:
-    options = WEIGHTED_TRANSITIONS[state]
+def _choose_weighted_next(state: str, pitch_x: float = 60.0) -> str:
+    options = dict(WEIGHTED_TRANSITIONS[state])
+    if "SHOT" in options and pitch_x < 70.0:
+        options.pop("SHOT")
     return random.choices(list(options.keys()), weights=list(options.values()), k=1)[0]
-
 
 def _flip_pitch_coords(x: float, y: float) -> tuple[float, float]:
     """Mirror 120x80 coordinates when possession changes between teams."""
@@ -179,6 +180,7 @@ def generate_synthetic_stream(
     clock_sec = 0.0
     delta_sec = 0.0
 
+    last_shooter: str | None = None
     stream: list[dict] = []
     for i in range(1, num_events + 1):
         team_id = teams[possession_idx]
@@ -186,10 +188,22 @@ def generate_synthetic_stream(
         gk_id = goalkeepers.get(team_id)
         outfield = outfield_rosters.get(team_id) or roster
 
-        if current_state in {"SAVE", "GOAL_KICK"} or current_state in {"PASS", "FREE_KICK"} and pitch_x <= 18.0 and random.random() < 0.35:
+        if current_state == "GOAL" and last_shooter:
+            player_id = last_shooter
+        elif (
+            current_state in {"SAVE", "GOAL_KICK"}
+            or current_state in {"PASS", "FREE_KICK"}
+            and pitch_x <= 18.0
+            and random.random() < 0.35
+        ):
             player_id = gk_id or random.choice(roster)
         else:
             player_id = random.choice(outfield)
+
+        if current_state in {"SHOT", "PENALTY"}:
+            last_shooter = player_id
+        else:
+            last_shooter = None
 
         event = SyntheticMatchEvent(
             match_id=synth_match_id,
@@ -205,7 +219,7 @@ def generate_synthetic_stream(
             pressure_index=round(random.uniform(0, 100), 2),
         )
 
-        #Determine end coordinates & next state
+        # 1. Determine end coordinates & outcome for the next state
         if current_state in {"PASS", "CARRY", "FREE_KICK", "THROW_IN", "CORNER", "GOAL_KICK"}:
             dx = (
                 random.uniform(5.0, 28.0)
@@ -225,13 +239,13 @@ def generate_synthetic_stream(
                 if event.outcome == "Intercepted":
                     possession_idx = 1 - possession_idx
                     pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
-            next_state = _choose_weighted_next(current_state)
+            next_state = _choose_weighted_next(current_state, pitch_x)
 
         elif current_state == "DUEL":
             if random.random() < 0.50:
                 possession_idx = 1 - possession_idx
                 pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
-            next_state = _choose_weighted_next("DUEL")
+            next_state = _choose_weighted_next("DUEL",pitch_x)
 
         elif current_state == "SHOT":
             event.end_x = 120.0
@@ -293,7 +307,7 @@ def generate_synthetic_stream(
                 pitch_y = 0.0 if pitch_y < 40.0 else 80.0
 
         else:
-            next_state = _choose_weighted_next(current_state)
+            next_state = _choose_weighted_next(current_state,pitch_x)
 
         stream.append(event.model_dump())
 
