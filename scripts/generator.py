@@ -280,7 +280,7 @@ def generate_synthetic_stream(
                 pitch_x, pitch_y = 6.0, round(80.0 - event.end_y, 1)
 
         elif current_state == "FOUL":
-            # Give the ball to the fouled team; if inside their give them a penalty 
+            # Give the ball to the fouled team; if inside their box (x <= 18), award a penalty
             fouled_in_own_box = pitch_x <= 18.0 and 18.0 <= pitch_y <= 62.0
             possession_idx = 1 - possession_idx
             if fouled_in_own_box:
@@ -297,13 +297,23 @@ def generate_synthetic_stream(
             pitch_x, pitch_y = 60.0, 40.0
 
         elif current_state == "OUT_OF_BOUNDS":
-            next_state = _choose_weighted_next("OUT_OF_BOUNDS")
-            if next_state == "CORNER":
-                pitch_x, pitch_y = 120.0, random.choice([0.0, 80.0])
-            elif next_state == "GOAL_KICK":
-                possession_idx = 1 - possession_idx
-                pitch_x, pitch_y = 6.0, 40.0
+            # if the ball goes out of bounds, it becomes a corner or goal kick; 
+            if pitch_x >= 118.0:
+                next_state = random.choices(["CORNER", "GOAL_KICK"], weights=[0.45, 0.55])[0]
+                if next_state == "CORNER":
+                    pitch_x, pitch_y = 120.0, 0.0 if pitch_y < 40.0 else 80.0
+                else:
+                    possession_idx = 1 - possession_idx
+                    pitch_x, pitch_y = 6.0, 40.0
+            elif pitch_x <= 2.0:
+                next_state = random.choices(["CORNER", "GOAL_KICK"], weights=[0.45, 0.55])[0]
+                if next_state == "CORNER":
+                    possession_idx = 1 - possession_idx
+                    pitch_x, pitch_y = 120.0, 80.0 if pitch_y < 40.0 else 0.0
+                else:
+                    pitch_x, pitch_y = 6.0, 40.0
             else:
+                next_state = "THROW_IN"
                 if random.random() < 0.50:
                     possession_idx = 1 - possession_idx
                     pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
