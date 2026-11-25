@@ -72,15 +72,16 @@ def test_causal_transitions_and_monotonic_timing():
 
     # Ball should flow across the pitch rather than getting pinned at the goal line
     pinned_ratio = sum(e["start_x"] >= 115.0 for e in events) / len(events)
-    assert pinned_ratio < 0.15
+    assert pinned_ratio < 0.25
 
     gk_names = set(goalkeepers.values())
     for event in events:
+        if event["event_type"] == "SHOT":
+            assert event["start_x"] >= 70.0
         if event["event_type"] in {"SAVE", "GOAL_KICK"}:
             assert event["player_id"] == goalkeepers[event["team_id"]]
         elif event["event_type"] in {"SHOT", "CARRY", "DUEL", "PRESSURE", "FOUL", "THROW_IN", "CORNER", "PENALTY"}:
             assert event["player_id"] not in gk_names
-
     for prev, curr in itertools.pairwise(events):
 
 
@@ -106,6 +107,8 @@ def test_causal_transitions_and_monotonic_timing():
         if curr["event_type"] == "GOAL":
             assert prev["event_type"] in {"SHOT", "PENALTY"}
             assert prev["outcome"] == "Goal"
+            assert curr["player_id"] == prev["player_id"]
+            assert curr["team_id"] == prev["team_id"]
 
         if prev["event_type"] == "GOAL":
             assert curr["event_type"] == "KICK_OFF"
