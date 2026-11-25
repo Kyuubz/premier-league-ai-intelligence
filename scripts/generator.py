@@ -91,6 +91,7 @@ def _choose_weighted_next(state: str, pitch_x: float = 60.0) -> str:
         options.pop("SHOT")
     return random.choices(list(options.keys()), weights=list(options.values()), k=1)[0]
 
+
 def _flip_pitch_coords(x: float, y: float) -> tuple[float, float]:
     """Mirror 120x80 coordinates when possession changes between teams."""
     return round(120.0 - x, 1), round(80.0 - y, 1)
@@ -175,7 +176,7 @@ def generate_synthetic_stream(
     synth_match_id = f"SYNTH-{match_id}"
     current_state = "KICK_OFF"
     possession_idx = 0
-    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot 
+    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot
     sim_start = datetime.now(timezone.utc)  # noqa: UP017
     clock_sec = 0.0
     delta_sec = 0.0
@@ -245,7 +246,7 @@ def generate_synthetic_stream(
             if random.random() < 0.50:
                 possession_idx = 1 - possession_idx
                 pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
-            next_state = _choose_weighted_next("DUEL",pitch_x)
+            next_state = _choose_weighted_next("DUEL", pitch_x)
 
         elif current_state == "SHOT":
             event.end_x = 120.0
@@ -279,16 +280,18 @@ def generate_synthetic_stream(
                 pitch_x, pitch_y = 6.0, round(80.0 - event.end_y, 1)
 
         elif current_state == "FOUL":
-            #Penalty only if foul occurs inside defending box
-            in_penalty_box = pitch_x >= 102.0 and 18.0 <= pitch_y <= 62.0
-            if in_penalty_box:
+            # Give the ball to the fouled team; if inside their give them a penalty 
+            fouled_in_own_box = pitch_x <= 18.0 and 18.0 <= pitch_y <= 62.0
+            possession_idx = 1 - possession_idx
+            if fouled_in_own_box:
                 next_state = "PENALTY"
                 pitch_x, pitch_y = 108.0, 40.0
             else:
                 next_state = "FREE_KICK"
+                pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
 
         elif current_state == "GOAL":
-            #Conceding team kicks off
+            # Conceding team kicks off
             next_state = "KICK_OFF"
             possession_idx = 1 - possession_idx
             pitch_x, pitch_y = 60.0, 40.0
@@ -307,7 +310,7 @@ def generate_synthetic_stream(
                 pitch_y = 0.0 if pitch_y < 40.0 else 80.0
 
         else:
-            next_state = _choose_weighted_next(current_state,pitch_x)
+            next_state = _choose_weighted_next(current_state, pitch_x)
 
         stream.append(event.model_dump())
 
