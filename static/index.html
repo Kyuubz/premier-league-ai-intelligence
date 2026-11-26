@@ -2,65 +2,205 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Inside the Game — Live 2D Tactical Radar</title>
+  <title>Inside the Game — Broadcast Tactical Command Center</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
-    body { background: #0b0f19; color: #f1f5f9; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    body { background: #070b14; color: #f1f5f9; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+
+    /* Broadcast Top Scorebug */
     .topbar {
-      display: flex; justify-content: space-between; align-items: center;
-      background: #131b2e; border: 1px solid #24304d; border-radius: 12px; padding: 14px 22px;
+      display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+      background: linear-gradient(90deg, #111827, #1e293b, #111827);
+      border: 1px solid #2d3b55; border-radius: 12px; padding: 12px 22px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
     }
-    .scorebox { font-size: 1.5rem; font-weight: 700; letter-spacing: 0.5px; }
-    .clock { background: #10b981; color: #052e16; font-weight: 800; padding: 4px 12px; border-radius: 999px; font-size: 1rem; }
-    .main { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
-    .card { background: #131b2e; border: 1px solid #24304d; border-radius: 12px; padding: 16px; }
-    canvas { width: 100%; height: auto; border-radius: 8px; display: block; background: #14532d; }
-    .poss-bar { height: 10px; border-radius: 999px; background: #3b82f6; overflow: hidden; margin-top: 10px; display: flex; }
-    .poss-home { background: #ef4444; height: 100%; transition: width 0.3s ease; }
-    .badge { display: inline-block; padding: 3px 9px; border-radius: 6px; font-size: 0.78rem; font-weight: 700; background: #1e293b; color: #38bdf8; }
-    .verdict-box { background: linear-gradient(135deg, #1e1b4b, #172554); border: 1px solid #4f46e5; border-radius: 10px; padding: 14px; margin-top: 10px; }
-    .agent-row { font-size: 0.85rem; color: #cbd5e1; margin-top: 8px; line-height: 1.4; }
-    .feed { list-style: none; margin-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 0.83rem; color: #94a3b8; }
-    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; text-align: center; }
-    .stat-pill { background: #0f172a; padding: 8px; border-radius: 8px; border: 1px solid #1e293b; }
+    .live-pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      background: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; color: #fca5a5;
+      padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.8px;
+    }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; animation: blink 1.2s infinite; }
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+    .scorebug { display: flex; align-items: center; gap: 16px; font-size: 1.45rem; font-weight: 800; }
+    .team-tag { display: inline-flex; align-items: center; gap: 8px; }
+    .swatch-home { width: 12px; height: 12px; border-radius: 3px; background: #ef4444; }
+    .swatch-away { width: 12px; height: 12px; border-radius: 3px; background: #3b82f6; }
+    .score-num { background: #0f172a; border: 1px solid #334155; padding: 4px 14px; border-radius: 8px; font-variant-numeric: tabular-nums; }
+    .clock-wrap { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+    .clock { background: #10b981; color: #022c22; font-weight: 900; padding: 5px 14px; border-radius: 8px; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+
+    /* Main Grid */
+    .main { display: grid; grid-template-columns: 1.85fr 1.15fr; gap: 16px; }
+    .card { background: #111827; border: 1px solid #24304d; border-radius: 12px; padding: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); }
+
+    /* Pitch Controls & Layers */
+    .pitch-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
+    .layer-tabs { display: flex; gap: 6px; background: #090d16; padding: 4px; border-radius: 8px; border: 1px solid #1e293b; }
+    .tab-btn {
+      background: transparent; border: none; color: #94a3b8; padding: 6px 12px; border-radius: 6px;
+      font-size: 0.8rem; font-weight: 700; cursor: pointer; transition: all 0.2s;
+    }
+    .tab-btn.active { background: #2563eb; color: #ffffff; box-shadow: 0 2px 8px rgba(37,99,235,0.4); }
+    .dir-hints { font-size: 0.78rem; color: #94a3b8; display: flex; gap: 12px; }
+
+    canvas { width: 100%; height: auto; border-radius: 8px; display: block; border: 1px solid #1e293b; }
+    #pitch { background: #14532d; }
+    #momentum { background: #090d16; margin-top: 8px; }
+
+    /* Telemetry Bars */
+    .bars-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+    .bar-block { background: #0b1120; border: 1px solid #1e293b; border-radius: 8px; padding: 10px 12px; }
+    .bar-labels { display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 700; margin-bottom: 6px; }
+    .track { height: 8px; border-radius: 999px; background: #3b82f6; overflow: hidden; display: flex; }
+    .fill-home { background: #ef4444; height: 100%; transition: width 0.35s ease; }
+    .tilt-track { height: 8px; border-radius: 999px; background: #1e293b; overflow: hidden; display: flex; }
+    .tilt-def { background: #ef4444; transition: width 0.35s ease; }
+    .tilt-mid { background: #64748b; transition: width 0.35s ease; }
+    .tilt-att { background: #3b82f6; transition: width 0.35s ease; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 10px; text-align: center; }
+    .stat-pill { background: #0b1120; padding: 8px 6px; border-radius: 8px; border: 1px solid #1e293b; }
+    .stat-label { font-size: 0.68rem; color: #94a3b8; letter-spacing: 0.5px; text-transform: uppercase; }
+    .stat-val { font-size: 0.95rem; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    /* AI Tactical War Room */
+    .war-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #1e293b; padding-bottom: 10px; }
+    .event-badge { padding: 4px 10px; border-radius: 6px; font-size: 0.76rem; font-weight: 800; background: #1e293b; color: #38bdf8; }
+    .telemetry-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+    .tele-box { background: #0b1120; border: 1px solid #1e293b; border-radius: 8px; padding: 8px 10px; }
+
+    .verdict-box {
+      background: linear-gradient(135deg, #1e1b4b, #172554);
+      border: 1px solid #4f46e5; border-radius: 10px; padding: 13px; margin-top: 10px;
+    }
+    .agent-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
+    .agent-card { background: #0b1120; border-left: 3px solid #64748b; border-radius: 6px; padding: 9px 11px; font-size: 0.82rem; line-height: 1.4; }
+    .agent-atk { border-left-color: #f59e0b; }
+    .agent-def { border-left-color: #06b6d4; }
+    .agent-title { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px; }
+
+    .feed { list-style: none; margin-top: 8px; display: flex; flex-direction: column; gap: 5px; font-size: 0.8rem; color: #94a3b8; max-height: 175px; overflow-y: auto; }
+    .feed li { background: #0b1120; padding: 6px 9px; border-radius: 6px; border: 1px solid #1e293b; }
+    .feed li:first-child { color: #f8fafc; border-color: #334155; font-weight: 600; }
   </style>
 </head>
 <body>
   <div class="topbar">
-    <div>
-      <span class="badge" id="match-id">WAITING FOR STREAM</span>
-      <span style="margin-left:10px; color:#94a3b8; font-size:0.9rem;">120×80 Normalized Pitch Telemetry</span>
+    <div style="display:flex; align-items:center; gap:10px;">
+      <span class="live-pill"><span class="live-dot"></span> LIVE TELEMETRY</span>
+      <span id="match-id" style="color:#94a3b8; font-size:0.85rem; font-weight:700;">WAITING FOR STREAM</span>
     </div>
-    <div class="scorebox" id="scoreboard">Home 0 — 0 Away</div>
-    <div class="clock" id="clock">00:00</div>
+
+    <div class="scorebug">
+      <span class="team-tag"><span class="swatch-home"></span><span id="home-name">Home</span></span>
+      <span class="score-num" id="scoreboard">0 — 0</span>
+      <span class="team-tag"><span id="away-name">Away</span><span class="swatch-away"></span></span>
+    </div>
+
+    <div class="clock-wrap">
+      <span style="font-size:0.78rem; color:#94a3b8;">120×80 Opta/StatsBomb Grid</span>
+      <div class="clock" id="clock">00:00</div>
+    </div>
   </div>
 
   <div class="main">
+    <!-- Left Column: Multi-Layer Pitch + Momentum Wave + Stats -->
     <div class="card">
-      <canvas id="pitch" width="960" height="640"></canvas>
-      <div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-top:10px;">
-        <span id="poss-left">Team A: 50%</span>
-        <span>Possession Share</span>
-        <span id="poss-right">Team B: 50%</span>
+      <div class="pitch-header">
+        <div class="layer-tabs">
+          <button class="tab-btn active" onclick="setLayer('radar', this)">Live Radar</button>
+          <button class="tab-btn" onclick="setLayer('heatmap', this)">Touch Heatmap</button>
+          <button class="tab-btn" onclick="setLayer('shots', this)">Shot & Set-Piece Map</button>
+        </div>
+        <div class="dir-hints">
+          <span id="dir-home" style="color:#fca5a5;">Home →</span>
+          <span id="dir-away" style="color:#93c5fd;">← Away</span>
+        </div>
       </div>
-      <div class="poss-bar"><div class="poss-home" id="poss-bar-fill" style="width:50%"></div></div>
+
+      <canvas id="pitch" width="960" height="640"></canvas>
+
+      <!-- Live Attack Momentum & Pressure Index Graph -->
+      <div style="display:flex; justify-content:space-between; font-size:0.72rem; color:#94a3b8; margin-top:8px;">
+        <span>ATTACK MOMENTUM & PRESSURE INDEX</span>
+        <span id="pressure-readout">Pressure: 0.0</span>
+      </div>
+      <canvas id="momentum" width="960" height="84"></canvas>
+
+      <!-- Possession & Territorial Pitch Tilt Bars -->
+      <div class="bars-row">
+        <div class="bar-block">
+          <div class="bar-labels">
+            <span id="poss-left" style="color:#fca5a5;">Home: 50%</span>
+            <span style="color:#94a3b8;">POSSESSION</span>
+            <span id="poss-right" style="color:#93c5fd;">Away: 50%</span>
+          </div>
+          <div class="track"><div class="fill-home" id="poss-bar-fill" style="width:50%"></div></div>
+        </div>
+
+        <div class="bar-block">
+          <div class="bar-labels">
+            <span id="tilt-left" style="color:#fca5a5;">Left 3rd: 33%</span>
+            <span style="color:#94a3b8;">TERRITORY TILT</span>
+            <span id="tilt-right" style="color:#93c5fd;">Right 3rd: 33%</span>
+          </div>
+          <div class="tilt-track">
+            <div class="tilt-def" id="tilt-def" style="width:33.3%"></div>
+            <div class="tilt-mid" id="tilt-mid" style="width:33.4%"></div>
+            <div class="tilt-att" id="tilt-att" style="width:33.3%"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="stats-grid" id="stats-grid"></div>
     </div>
 
+    <!-- Right Column: Multi-Agent AI Tactical War Room -->
     <div class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
       <div>
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <h3>AI Tactical War Room</h3>
-          <span class="badge" id="last-event">IDLE</span>
-        </div>
-        <div class="verdict-box">
-          <div style="font-size:0.75rem; text-transform:uppercase; color:#a5b4fc; font-weight:700;">Host Synthesizer Verdict</div>
-          <div id="verdict" style="margin-top:6px; font-size:0.95rem; line-height:1.45;">Waiting for high-impact event (Shot, Goal, Save, Set Piece)...</div>
-          <div class="agent-row" id="atk-arg"></div>
-          <div class="agent-row" id="def-arg"></div>
+        <div class="war-header">
+          <div>
+            <h3 style="font-size:1.05rem;">AI Tactical War Room</h3>
+            <div style="font-size:0.74rem; color:#94a3b8;">Parallel Attack/Defense Agents + Host Synthesizer</div>
+          </div>
+          <span class="event-badge" id="last-event">IDLE</span>
         </div>
 
-        <h4 style="margin-top:16px; font-size:0.9rem; color:#cbd5e1;">Live Buildup Feed</h4>
+        <div class="telemetry-strip">
+          <div class="tele-box">
+            <div class="stat-label">Active Player</div>
+            <div id="active-player" style="font-size:0.86rem; font-weight:700; margin-top:2px;">—</div>
+          </div>
+          <div class="tele-box">
+            <div class="stat-label">Pitch Coordinates</div>
+            <div id="coord-readout" style="font-size:0.86rem; font-weight:700; margin-top:2px;">(60.0, 40.0)</div>
+          </div>
+        </div>
+
+        <div class="verdict-box">
+          <div style="font-size:0.72rem; text-transform:uppercase; color:#a5b4fc; font-weight:800; letter-spacing:0.6px;">
+            🎙️ Host Synthesizer Verdict
+          </div>
+          <div id="verdict" style="margin-top:6px; font-size:0.92rem; line-height:1.45; color:#f8fafc;">
+            Monitoring live stream for high-impact events (Shot, Goal, Save, Set Piece)...
+          </div>
+        </div>
+
+        <div class="agent-grid">
+          <div class="agent-card agent-atk">
+            <div class="agent-title" style="color:#fbbf24;">⚔️ Agent 1 — Attacking Tactician</div>
+            <div id="atk-arg" style="color:#cbd5e1;">Awaiting high-impact trigger...</div>
+          </div>
+          <div class="agent-card agent-def">
+            <div class="agent-title" style="color:#22d3ee;">🛡️ Agent 2 — Defensive Anchor</div>
+            <div id="def-arg" style="color:#cbd5e1;">Awaiting high-impact trigger...</div>
+          </div>
+        </div>
+
+        <h4 style="margin-top:14px; font-size:0.84rem; color:#cbd5e1; text-transform:uppercase; letter-spacing:0.5px;">
+          Live Telemetry Buildup
+        </h4>
         <ul class="feed" id="feed"></ul>
       </div>
     </div>
@@ -69,121 +209,270 @@
   <script>
     const canvas = document.getElementById('pitch');
     const ctx = canvas.getContext('2d');
+    const momCanvas = document.getElementById('momentum');
+    const momCtx = momCanvas.getContext('2d');
     const SCALE = 8; // 120 * 8 = 960, 80 * 8 = 640
+
+    let activeLayer = 'radar';
     let trail = [];
-    let currentBall = { x: 60, y: 40, color: '#ef4444', label: '', endX: null, endY: null };
-    let targetBall = { x: 60, y: 40, color: '#ef4444', label: '', endX: null, endY: null };
+    let heatPoints = [];
+    let keyEvents = [];
+    let momentumHistory = [];
+    let pulseRing = null;
+    let zoneCounts = { left: 0, mid: 0, right: 0 };
+
+    let currentBall = { x: 60, y: 40, color: '#ef4444', label: '', endX: null, endY: null, outcome: null };
+    let targetBall = { x: 60, y: 40, color: '#ef4444', label: '', endX: null, endY: null, outcome: null };
+    let lastMatchId = null;
+    let lastEventKey = '';
+
+    function setLayer(layer, btn) {
+      activeLayer = layer;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
 
     function toBroadcastCoords(rawX, rawY, teamIdx) {
       // Home (teamIdx 0) attacks Left->Right; Away (teamIdx 1) attacks Right->Left
       return teamIdx === 1 ? [120 - rawX, 80 - rawY] : [rawX, rawY];
     }
 
+    function drawArrow(context, fromX, fromY, toX, toY, color, dashed = false) {
+      const headLen = 11;
+      const angle = Math.atan2(toY - fromY, toX - fromX);
+      context.save();
+      context.strokeStyle = color;
+      context.fillStyle = color;
+      context.lineWidth = 3;
+      if (dashed) context.setLineDash([6, 5]);
+      context.beginPath();
+      context.moveTo(fromX, fromY);
+      context.lineTo(toX, toY);
+      context.stroke();
+      context.setLineDash([]);
+
+      context.beginPath();
+      context.moveTo(toX, toY);
+      context.lineTo(toX - headLen * Math.cos(angle - Math.PI / 6), toY - headLen * Math.sin(angle - Math.PI / 6));
+      context.lineTo(toX - headLen * Math.cos(angle + Math.PI / 6), toY - headLen * Math.sin(angle + Math.PI / 6));
+      context.closePath();
+      context.fill();
+      context.restore();
+    }
+
     function drawPitch() {
-      ctx.fillStyle = '#15803d';
+      ctx.fillStyle = '#14532d';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      // Subtle grass stripes
-      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      // Mowed grass stripes
+      ctx.fillStyle = 'rgba(255,255,255,0.035)';
       for (let x = 0; x < 120; x += 12) ctx.fillRect(x * SCALE, 0, 6 * SCALE, canvas.height);
+
+      // Subtle tactical third dividers
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.moveTo(40 * SCALE, 0); ctx.lineTo(40 * SCALE, 80 * SCALE);
+      ctx.moveTo(80 * SCALE, 0); ctx.lineTo(80 * SCALE, 80 * SCALE);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
       ctx.lineWidth = 2;
 
-      // Outer boundary & halfway line
+      // Outer pitch lines & halfway line
       ctx.strokeRect(2, 2, canvas.width - 4, canvas.height - 4);
       ctx.beginPath(); ctx.moveTo(60 * SCALE, 0); ctx.lineTo(60 * SCALE, 80 * SCALE); ctx.stroke();
 
       // Center circle & spot
       ctx.beginPath(); ctx.arc(60 * SCALE, 40 * SCALE, 10 * SCALE, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(60 * SCALE, 40 * SCALE, 3, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.beginPath(); ctx.arc(60 * SCALE, 40 * SCALE, 3.5, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
 
-      // Penalty boxes (18 x 44) & 6-yard boxes (6 x 20)
+      // Penalty boxes, 6-yard boxes & penalty spots
       ctx.strokeRect(0, 18 * SCALE, 18 * SCALE, 44 * SCALE);
       ctx.strokeRect(102 * SCALE, 18 * SCALE, 18 * SCALE, 44 * SCALE);
       ctx.strokeRect(0, 30 * SCALE, 6 * SCALE, 20 * SCALE);
       ctx.strokeRect(114 * SCALE, 30 * SCALE, 6 * SCALE, 20 * SCALE);
+      ctx.beginPath(); ctx.arc(12 * SCALE, 40 * SCALE, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(108 * SCALE, 40 * SCALE, 3, 0, Math.PI * 2); ctx.fill();
+    }
+
+    function drawHeatmapLayer() {
+      heatPoints.forEach(pt => {
+        const grad = ctx.createRadialGradient(pt.x * SCALE, pt.y * SCALE, 4, pt.x * SCALE, pt.y * SCALE, 48);
+        if (pt.teamIdx === 1) {
+          grad.addColorStop(0, 'rgba(59, 130, 246, 0.28)');
+          grad.addColorStop(1, 'rgba(59, 130, 246, 0)');
+        } else {
+          grad.addColorStop(0, 'rgba(239, 68, 68, 0.28)');
+          grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(pt.x * SCALE, pt.y * SCALE, 48, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function drawShotsLayer() {
+      keyEvents.forEach(ev => {
+        if (ev.endX !== null && ev.endY !== null && (ev.type === 'SHOT' || ev.type === 'PENALTY')) {
+          drawArrow(ctx, ev.x * SCALE, ev.y * SCALE, ev.endX * SCALE, ev.endY * SCALE, ev.outcome === 'Goal' ? '#facc15' : '#fb923c', ev.outcome === 'Off Target');
+        }
+        ctx.beginPath();
+        ctx.arc(ev.x * SCALE, ev.y * SCALE, ev.type === 'GOAL' ? 11 : 7, 0, Math.PI * 2);
+        ctx.fillStyle = ev.type === 'GOAL' ? '#facc15' : (ev.teamIdx === 1 ? '#3b82f6' : '#ef4444');
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 11px Segoe UI, sans-serif';
+        ctx.fillText(`${ev.type} (${ev.player.split(' ').pop()})`, ev.x * SCALE + 10, ev.y * SCALE + 4);
+      });
+    }
+
+    function drawMomentumChart() {
+      const w = momCanvas.width;
+      const h = momCanvas.height;
+      const midY = h / 2;
+      momCtx.clearRect(0, 0, w, h);
+
+      // Centerline
+      momCtx.strokeStyle = '#1e293b';
+      momCtx.lineWidth = 1;
+      momCtx.beginPath(); momCtx.moveTo(0, midY); momCtx.lineTo(w, midY); momCtx.stroke();
+
+      if (momentumHistory.length === 0) return;
+      const barW = Math.max(8, Math.floor((w - 20) / 50));
+      const slice = momentumHistory.slice(-50);
+
+      slice.forEach((item, i) => {
+        const x = 10 + i * barW;
+        const barH = Math.max(4, (item.pressure / 100) * (midY - 6));
+        if (item.teamIdx === 1) {
+          momCtx.fillStyle = item.isGoal ? '#facc15' : '#3b82f6';
+          momCtx.fillRect(x, midY + 1, barW - 2, barH);
+        } else {
+          momCtx.fillStyle = item.isGoal ? '#facc15' : '#ef4444';
+          momCtx.fillRect(x, midY - barH - 1, barW - 2, barH);
+        }
+      });
     }
 
     function renderFrame() {
       drawPitch();
 
-      // Smoothly glide ball toward target position
+      if (activeLayer === 'heatmap') {
+        drawHeatmapLayer();
+      } else if (activeLayer === 'shots') {
+        drawShotsLayer();
+      }
+
+      // Smoothly interpolate active ball position
       currentBall.x += (targetBall.x - currentBall.x) * 0.25;
       currentBall.y += (targetBall.y - currentBall.y) * 0.25;
 
-      // Draw recent trail
-      trail.forEach((pt, idx) => {
-        ctx.beginPath();
-        ctx.arc(pt.x * SCALE, pt.y * SCALE, 5, 0, Math.PI * 2);
-        ctx.fillStyle = pt.color + Math.round(((idx + 1) / trail.length) * 140).toString(16).padStart(2, '0');
-        ctx.fill();
-      });
+      if (activeLayer === 'radar') {
+        // Trail
+        trail.forEach((pt, idx) => {
+          ctx.beginPath();
+          ctx.arc(pt.x * SCALE, pt.y * SCALE, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = pt.color + Math.round(((idx + 1) / trail.length) * 150).toString(16).padStart(2, '0');
+          ctx.fill();
+        });
 
-      // Draw pass/shot vector if end_coords exist
-      if (targetBall.endX !== null && targetBall.endY !== null) {
-        ctx.strokeStyle = '#facc15';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(currentBall.x * SCALE, currentBall.y * SCALE);
-        ctx.lineTo(targetBall.endX * SCALE, targetBall.endY * SCALE);
-        ctx.stroke();
+        // Directional pass/shot vector
+        if (targetBall.endX !== null && targetBall.endY !== null) {
+          const isBroken = targetBall.outcome === 'Incomplete' || targetBall.outcome === 'Intercepted' || targetBall.outcome === 'Off Target';
+          drawArrow(ctx, currentBall.x * SCALE, currentBall.y * SCALE, targetBall.endX * SCALE, targetBall.endY * SCALE, '#facc15', isBroken);
+        }
       }
 
-      // Active ball & player tag
+      // Expanding pulse ring on high-impact events
+      if (pulseRing && pulseRing.alpha > 0.02) {
+        ctx.beginPath();
+        ctx.arc(pulseRing.x * SCALE, pulseRing.y * SCALE, pulseRing.radius, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(250, 204, 21, ${pulseRing.alpha})`;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        pulseRing.radius += 1.4;
+        pulseRing.alpha *= 0.94;
+      }
+
+      // Active ball marker
       ctx.beginPath();
       ctx.arc(currentBall.x * SCALE, currentBall.y * SCALE, 9, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       ctx.strokeStyle = targetBall.color;
       ctx.stroke();
 
       if (targetBall.label) {
+        const labelX = Math.min(currentBall.x * SCALE + 13, 700);
+        const labelY = Math.max(currentBall.y * SCALE - 11, 20);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.fillRect(labelX - 4, labelY - 13, ctx.measureText(targetBall.label).width + 12, 18);
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 13px Segoe UI, sans-serif';
-        ctx.fillText(
-          targetBall.label,
-          Math.min(currentBall.x * SCALE + 12, 720),
-          Math.max(currentBall.y * SCALE - 10, 18)
-        );
+        ctx.font = 'bold 12px Segoe UI, sans-serif';
+        ctx.fillText(targetBall.label, labelX + 2, labelY);
       }
 
       requestAnimationFrame(renderFrame);
     }
 
-    let lastEventKey = '';
     function renderState(s) {
       if (!s || !s.match_id) return;
+
+      // Reset browser history if a new match starts
+      if (s.match_id !== lastMatchId) {
+        lastMatchId = s.match_id;
+        trail = [];
+        heatPoints = [];
+        keyEvents = [];
+        momentumHistory = [];
+        zoneCounts = { left: 0, mid: 0, right: 0 };
+      }
 
       document.getElementById('match-id').textContent = s.match_id;
       document.getElementById('clock').textContent = s.current_minute || '00:00';
       document.getElementById('last-event').textContent = `${s.last_event || ''} ${s.outcome ? '(' + s.outcome + ')' : ''}`;
+      document.getElementById('active-player').textContent = `${s.active_player || '—'} (${s.team_in_possession || ''})`;
 
       const teams = Object.keys(s.score || {});
       if (teams.length >= 2) {
-        document.getElementById('scoreboard').textContent = `${teams[0]} ${s.score[teams[0]]} — ${s.score[teams[1]]} ${teams[1]}`;
+        document.getElementById('home-name').textContent = teams[0];
+        document.getElementById('away-name').textContent = teams[1];
+        document.getElementById('dir-home').textContent = `${teams[0]} →`;
+        document.getElementById('dir-away').textContent = `← ${teams[1]}`;
+        document.getElementById('scoreboard').textContent = `${s.score[teams[0]]} — ${s.score[teams[1]]}`;
+
         const p0 = s.possession_pct[teams[0]] ?? 50;
         const p1 = s.possession_pct[teams[1]] ?? 50;
-        document.getElementById('poss-left').textContent = `${teams[0]} (→): ${p0}%`;
-        document.getElementById('poss-right').textContent = `${teams[1]} (←): ${p1}%`;
+        document.getElementById('poss-left').textContent = `${teams[0]}: ${p0}%`;
+        document.getElementById('poss-right').textContent = `${teams[1]}: ${p1}%`;
         document.getElementById('poss-bar-fill').style.width = `${p0}%`;
 
         const st0 = s.stats[teams[0]] || {};
         const st1 = s.stats[teams[1]] || {};
         document.getElementById('stats-grid').innerHTML = `
-          <div class="stat-pill"><div style="font-size:0.75rem;color:#94a3b8;">SHOTS</div><strong>${st0.shots || 0} - ${st1.shots || 0}</strong></div>
-          <div class="stat-pill"><div style="font-size:0.75rem;color:#94a3b8;">PASSES</div><strong>${st0.passes || 0} - ${st1.passes || 0}</strong></div>
-          <div class="stat-pill"><div style="font-size:0.75rem;color:#94a3b8;">FOULS</div><strong>${st0.fouls || 0} - ${st1.fouls || 0}</strong></div>
+          <div class="stat-pill"><div class="stat-label">Shots</div><div class="stat-val">${st0.shots || 0} - ${st1.shots || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">On Target</div><div class="stat-val">${st0.shots_on_target || 0} - ${st1.shots_on_target || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">Passes</div><div class="stat-val">${st0.passes || 0} - ${st1.passes || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">Corners</div><div class="stat-val">${st0.corners || 0} - ${st1.corners || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">Fouls</div><div class="stat-val">${st0.fouls || 0} - ${st1.fouls || 0}</div></div>
         `;
       } else if (teams.length === 1) {
-        document.getElementById('scoreboard').textContent = `${teams[0]} ${s.score[teams[0]]}`;
+        document.getElementById('home-name').textContent = teams[0];
+        document.getElementById('scoreboard').textContent = `${s.score[teams[0]]} — 0`;
       }
 
       if (s.latest_verdict) document.getElementById('verdict').textContent = s.latest_verdict;
       if (s.latest_debate) {
-        document.getElementById('atk-arg').innerHTML = `<strong>⚔️ Attack:</strong> ${s.latest_debate.attack || ''}`;
-        document.getElementById('def-arg').innerHTML = `<strong>🛡️ Defense:</strong> ${s.latest_debate.defense || ''}`;
+        document.getElementById('atk-arg').textContent = s.latest_debate.attack || '';
+        document.getElementById('def-arg').textContent = s.latest_debate.defense || '';
       }
 
       document.getElementById('feed').innerHTML = (s.recent_events || [])
@@ -193,17 +482,53 @@
         const teamIdx = teams.indexOf(s.team_in_possession);
         const [bx, by] = toBroadcastCoords(s.pitch_coords[0], s.pitch_coords[1], teamIdx);
         const color = teamIdx === 1 ? '#3b82f6' : '#ef4444';
+        const pressure = Number(s.pressure_index || 0);
+
+        document.getElementById('coord-readout').textContent = `(${bx.toFixed(1)}, ${by.toFixed(1)})`;
+        document.getElementById('pressure-readout').textContent = `Pressure Index: ${pressure.toFixed(1)} / 100`;
 
         let endX = null, endY = null;
         if (s.end_coords) {
           [endX, endY] = toBroadcastCoords(s.end_coords[0], s.end_coords[1], teamIdx);
         }
 
-        const eventKey = `${s.current_minute}-${s.last_event}-${bx}-${by}`;
+        const eventKey = `${s.current_minute}-${s.last_event}-${bx.toFixed(1)}-${by.toFixed(1)}`;
         if (eventKey !== lastEventKey) {
           lastEventKey = eventKey;
           trail.push({ x: bx, y: by, color });
-          if (trail.length > 8) trail.shift();
+          if (trail.length > 10) trail.shift();
+
+          heatPoints.push({ x: bx, y: by, teamIdx });
+          momentumHistory.push({ teamIdx, pressure, isGoal: s.last_event === 'GOAL' });
+          drawMomentumChart();
+
+          if (bx < 40) zoneCounts.left += 1;
+          else if (bx <= 80) zoneCounts.mid += 1;
+          else zoneCounts.right += 1;
+
+          const totalZ = zoneCounts.left + zoneCounts.mid + zoneCounts.right || 1;
+          const lPct = Math.round((zoneCounts.left / totalZ) * 100);
+          const rPct = Math.round((zoneCounts.right / totalZ) * 100);
+          const mPct = Math.max(0, 100 - lPct - rPct);
+          document.getElementById('tilt-left').textContent = `Left 3rd: ${lPct}%`;
+          document.getElementById('tilt-right').textContent = `Right 3rd: ${rPct}%`;
+          document.getElementById('tilt-def').style.width = `${lPct}%`;
+          document.getElementById('tilt-mid').style.width = `${mPct}%`;
+          document.getElementById('tilt-att').style.width = `${rPct}%`;
+
+          if (['SHOT', 'GOAL', 'SAVE', 'PENALTY', 'CORNER', 'FREE_KICK'].includes(s.last_event)) {
+            keyEvents.push({
+              type: s.last_event,
+              outcome: s.outcome,
+              player: s.active_player || '',
+              teamIdx,
+              x: bx,
+              y: by,
+              endX,
+              endY
+            });
+            pulseRing = { x: bx, y: by, radius: 10, alpha: 0.95 };
+          }
         }
 
         targetBall = {
@@ -212,7 +537,8 @@
           color,
           label: `${s.active_player} (${s.last_event})`,
           endX,
-          endY
+          endY,
+          outcome: s.outcome
         };
       }
     }
