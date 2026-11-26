@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: tactical_pgvector
+    environment:
+      POSTGRES_USER: tactical_user
+      POSTGRES_PASSWORD: tactical_dev_password
+      POSTGRES_DB: tactical_ai
+    ports:
+      - "5432:5432"
+    shm_size: "256mb"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tactical_user -d tactical_ai"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
