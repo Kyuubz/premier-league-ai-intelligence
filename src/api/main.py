@@ -1,17 +1,33 @@
 ﻿import asyncio
 import json
+import time
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from opentelemetry import trace
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agent.tactical_graph import generate_and_persist_tactical_brief
 from src.db.session import AsyncSessionLocal
+from src.observability.telemetry import init_telemetry, traced_stage
 
+init_telemetry()
 app = FastAPI(title="Tactical Football AI Engine", version="1.0.0")
+
+
+@app.middleware("http")
+async def add_otel_trace_header(request: Request, call_next) -> Response:
+    start = time.perf_counter()
+    with traced_stage("http.request", {"http.method": request.method, "http.route": request.url.path}):
+        response: Response = await call_next(request)
+        span_ctx = trace.get_current_span().get_span_context()
+        if span_ctx and span_ctx.is_valid:
+            response.headers["X-Trace-ID"] = format(span_ctx.trace_id, "032x")
+        response.headers["X-Process-Time-Ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
+        return response
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
@@ -36,7 +52,8 @@ async def stream_tactical_brief(
         str, Query(description="Tactical question to ground against verified match facts")
     ] = "Summarize tactical momentum and verified scoreline",
 ) -> StreamingResponse:
-    result = await generate_and_persist_tactical_brief(session, match_id=match_id, question=question)
+    with traced_stage("rag.generate_tactical_brief", {"match.id": match_id}):
+        result = await generate_and_persist_tactical_brief(session, match_id=match_id, question=question)
 
     async def event_generator() -> AsyncGenerator[str, None]:
         meta_payload = json.dumps({"type": "facts", "data": result["structured_json"]})
