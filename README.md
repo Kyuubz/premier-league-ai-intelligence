@@ -1,16 +1,70 @@
-# Synthetic Football Event Generator & Live Streamer
+﻿# Tactical Football AI Engine
 
-Data-driven synthetic football match event generator seeded from StatsBomb open data via Kloppy, streamed in real time through Azure Event Hubs to a multi-agent tactical consumer.
+An event-driven telemetry and tactical analysis service that ingests live match events with exactly-once persistence, processes per-match streams sequentially, and serves grounded tactical briefings over Server-Sent Events (SSE).
 
-## Pipeline Overview
+## System Overview
 
-1. **Data Normalization (`scripts/unify_kloppy.py`)**: Downloads StatsBomb open-data events via Kloppy and normalizes pitch coordinates to Parquet.
-2. **Synthetic Engine (`scripts/generator.py`)**: Simulates realistic match sequences (passes, carries, duels, fouls, shots, set pieces) using real team rosters, turnover coordinate mirroring, and log-normal inter-event timing.
-3. **Cloud Producer (`scripts/stream_azure.py`)**: Streams generated `SyntheticMatchEvent` payloads to Azure Event Hubs paced by match clock deltas.
-4. **Live Consumer (`scripts/consumer_state.py`)**: Tracks live match state from Event Hubs and triggers a multi-agent tactical debate on high-impact events (`SHOT`, `GOAL`, `PENALTY`, `SAVE`, `FREE_KICK`, `CORNER`) with automatic fallback handling.
+1. **Ingestion (`src/messaging/`):** Consumes match event streams via Azure Service Bus FIFO sessions (`session_id = match_id`) to preserve chronological event order per match while isolating malformed payloads into the Dead-Letter Queue (`$deadletterqueue`).
+2. **Persistence (`src/db/`):** Stores canonical match events, aggregated match state snapshots, and vector embeddings in PostgreSQL 17 with `pgvector`. Each event is deduplicated using a canonical SHA-256 payload hash before mutating match scores or possession counts.
+3. **Tactical Synthesis & API (`src/agent/`, `src/api/`):** Runs a 3-node LangGraph workflow that fetches SQL-verified match statistics, retrieves historical tactical context via `pgvector` HNSW similarity search, and streams grounded commentary over `/api/v1/matches/{match_id}/stream`.
+4. **Observability & Operations (`src/observability/`, `scripts/`):** Emits OpenTelemetry trace spans (`X-Trace-ID`) on API requests and provides a CLI utility (`scripts/replay_dlq.py`) to inspect and replay dead-lettered events.
 
-## Setup
+## Project Structure
 
-1. Activate your virtual environment and install dependencies:
-   ```powershell
-   pip install -r requirements.txt
+ ├── alembic/                # Database schema migrations
+├── docs/adr/               # Architecture Decision Records
+├── infra/terraform/        # Azure infrastructure definitions (AKS, Service Bus, PostgreSQL)
+├── scripts/                # Operational utilities (DLQ replay CLI)
+├── src/
+│   ├── agent/              # LangGraph hybrid RAG workflow
+│   ├── api/                # FastAPI application and SSE endpoints
+│   ├── db/                 # SQLAlchemy models, async session, and idempotent repository
+│   ├── messaging/          # Service Bus FIFO session consumer and settlement logic
+│   └── observability/      # OpenTelemetry tracing setup
+└── tests/                  # Automated unit and integration test suite
+
+- Python 3.10+
+- Docker & Docker Compose (for local PostgreSQL 17 + `pgvector`)
+
+## Getting Started
+
+1. **Start PostgreSQL with `pgvector` and install dependencies:**
+
+       docker compose up -d
+       pip install -r requirements.txt
+
+2. **Apply database migrations:**
+
+       alembic upgrade head
+
+3. **Start the API server:**
+
+       uvicorn src.api.main:app --reload
+
+## API Usage
+
+- **Health Check:**
+
+      curl http://localhost:8000/healthz
+
+- **Stream Tactical Brief (SSE):**
+
+      curl -N "http://localhost:8000/api/v1/matches/8658/stream?question=Analyze+current+momentum"
+
+## Operations & Testing
+
+- **Run linter and test suite:**
+
+      ruff check src tests scripts
+      pytest -v
+
+- **Replay Dead-Letter Queue messages (dry run):**
+
+      python -m scripts.replay_dlq --reason PoisonPillValidationError --dry-run
+
+## Architecture Decisions
+
+Detailed design trade-offs are documented in `docs/adr/`:
+- `001-postgres-pgvector-idempotency.md`
+- `002-service-bus-fifo-dlq.md`
+- `003-langgraph-deterministic-guardrails.md`
