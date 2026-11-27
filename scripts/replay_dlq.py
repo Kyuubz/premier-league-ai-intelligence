@@ -31,7 +31,10 @@ async def replay_dead_letters(
 
 
 async def _run_azure_dlq_replay(queue_name: str, reason: str | None, dry_run: bool, limit: int) -> None:
-    conn_str = os.environ["AZURE_SERVICEBUS_CONNECTION_STRING"]
+    conn_str = os.getenv("AZURE_SERVICEBUS_CONNECTION_STRING", "")
+    if not conn_str or "your-namespace" in conn_str:
+        print("[DRY-RUN] AZURE_SERVICEBUS_CONNECTION_STRING not configured; skipping live Azure connection.")
+        return
     async with (
         ServiceBusClient.from_connection_string(conn_str) as client,
         client.get_queue_receiver(
