@@ -9,19 +9,22 @@ An event-driven telemetry and tactical analysis service that ingests live match 
 3. **Tactical Synthesis & API (`src/agent/`, `src/api/`):** Runs a 3-node LangGraph workflow that fetches SQL-verified match statistics, retrieves historical tactical context via `pgvector` HNSW similarity search, and streams grounded commentary over `/api/v1/matches/{match_id}/stream`.
 4. **Observability & Operations (`src/observability/`, `scripts/`):** Emits OpenTelemetry trace spans (`X-Trace-ID`) on API requests and provides a CLI utility (`scripts/replay_dlq.py`) to inspect and replay dead-lettered events.
 
+
 ## Project Structure
 
- ├── alembic/                # Database schema migrations
-├── docs/adr/               # Architecture Decision Records
-├── infra/terraform/        # Azure infrastructure definitions (AKS, Service Bus, PostgreSQL)
-├── scripts/                # Operational utilities (DLQ replay CLI)
+```text
+├── alembic/                 # Database schema migrations
+├── docs/adr/                # Architecture Decision Records
+├── infra/terraform/         # Azure infrastructure definitions (AKS, Service Bus, PostgreSQL)
+├── scripts/                 # Operational utilities (DLQ replay CLI)
 ├── src/
-│   ├── agent/              # LangGraph hybrid RAG workflow
-│   ├── api/                # FastAPI application and SSE endpoints
-│   ├── db/                 # SQLAlchemy models, async session, and idempotent repository
-│   ├── messaging/          # Service Bus FIFO session consumer and settlement logic
-│   └── observability/      # OpenTelemetry tracing setup
-└── tests/                  # Automated unit and integration test suite
+│   ├── agent/               # LangGraph hybrid RAG workflow
+│   ├── api/                 # FastAPI application and SSE endpoints
+│   ├── db/                  # SQLAlchemy models, async session, and idempotent repository
+│   ├── messaging/           # Service Bus FIFO session consumer and settlement logic
+│   └── observability/       # OpenTelemetry tracing setup
+└── tests/                   # Automated unit and integration test suite
+```
 
 - Python 3.10+
 - Docker & Docker Compose (for local PostgreSQL 17 + `pgvector`)
