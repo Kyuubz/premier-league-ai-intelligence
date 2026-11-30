@@ -106,7 +106,7 @@ def build_tactical_graph(session: AsyncSession):
             else "no recorded actions yet"
         )
 
-        # Deterministic guardrail: LLM/template strictly consumes SQL-verified exact_facts
+        # Guardrail: LLM strictly consumes SQL-verified facts and recent events, and does not hallucinate any additional match state.
         verdict = (
             f"Scoreline: {scoreline} ({facts['event_count']} verified events; possession {poss_str}). "
             f"Latest action: {last_action}."

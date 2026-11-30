@@ -12,7 +12,7 @@ from src.messaging.consumer import BrokerMessage, MatchSessionWorker
 
 
 class InMemorySessionBroker:
-    """In-memory FIFO session queue + Dead-Letter Queue for deterministic testing."""
+    """In-memory FIFO session queue + Dead-Letter Queue for testing."""
 
     def __init__(self) -> None:
         self.active_queue: deque[BrokerMessage] = deque()
@@ -73,7 +73,7 @@ async def test_fifo_session_poison_pill_dlq_and_replay():
                 ),
             )
         )
-        # Poison-pill malformed payload in the middle of the FIFO stream
+        
         broker.send(
             BrokerMessage(
                 message_id="msg_poison",
