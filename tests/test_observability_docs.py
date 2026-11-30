@@ -15,6 +15,8 @@ def test_architecture_decision_records_and_readme_exist():
     assert "pgvector" in readme
     assert "Service Bus" in readme
     assert "LangGraph" in readme
+    assert "traceparent" in readme
+    assert "deterministic_grounded" in readme
 
 
 @pytest.mark.asyncio
@@ -47,3 +49,4 @@ async def test_opentelemetry_trace_headers_emitted_on_api():
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()
+
