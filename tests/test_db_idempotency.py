@@ -46,6 +46,12 @@ async def test_sha256_idempotent_ingestion_and_pgvector_search():
             duplicate_inserted = await ingest_event_idempotent(s, sample_goal, "Croatia", "France")
         assert duplicate_inserted is False
 
+        # 3rd delivery (same match_id + event_id, but mutated pressure_index) -> still rejected
+        mutated_redelivery = {**sample_goal, "pressure_index": 0.99}
+        async with session_factory() as s:
+            mutated_inserted = await ingest_event_idempotent(s, mutated_redelivery, "Croatia", "France")
+        assert mutated_inserted is False
+
         # Verify 1 row in match_events and home_score == 1 (no double-counting)
         async with session_factory() as s:
             count = (
@@ -97,4 +103,5 @@ async def test_sha256_idempotent_ingestion_and_pgvector_search():
         assert matches[0].trigger_event_id == "evt_goal_001"
     finally:
         await engine.dispose()
+
 
