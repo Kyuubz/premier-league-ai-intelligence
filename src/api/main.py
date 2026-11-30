@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from opentelemetry import trace
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,16 +16,23 @@ from src.observability.telemetry import init_telemetry, traced_stage
 
 init_telemetry()
 app = FastAPI(title="Tactical Football AI Engine", version="1.0.0")
+_PROPAGATOR = TraceContextTextMapPropagator()
 
 
 @app.middleware("http")
 async def add_otel_trace_header(request: Request, call_next) -> Response:
     start = time.perf_counter()
-    with traced_stage("http.request", {"http.method": request.method, "http.route": request.url.path}):
+    parent_ctx = _PROPAGATOR.extract(carrier=dict(request.headers))
+    with traced_stage(
+        "http.request",
+        {"http.method": request.method, "http.route": request.url.path},
+        context=parent_ctx,
+    ):
         response: Response = await call_next(request)
-        span_ctx = trace.get_current_span().get_span_context()
-        if span_ctx and span_ctx.is_valid:
-            response.headers["X-Trace-ID"] = format(span_ctx.trace_id, "032x")
+        carrier: dict[str, str] = {}
+        _PROPAGATOR.inject(carrier=carrier)
+        if "traceparent" in carrier:
+            response.headers["traceparent"] = carrier["traceparent"]
         response.headers["X-Process-Time-Ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
         return response
 
