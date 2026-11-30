@@ -32,8 +32,18 @@ async def test_opentelemetry_trace_headers_emitted_on_api():
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             resp = await client.get("/healthz")
             assert resp.status_code == 200
-            assert len(resp.headers["X-Trace-ID"]) == 32
+            parts = resp.headers["traceparent"].split("-")
+            assert len(parts) == 4
+            assert parts[0] == "00"
+            assert len(parts[1]) == 32
+            assert len(parts[2]) == 16
             assert float(resp.headers["X-Process-Time-Ms"]) >= 0.0
+
+            # Verify incoming W3C traceparent context is preserved end-to-end
+            upstream_trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+            incoming = f"00-{upstream_trace_id}-00f067aa0ba902b7-01"
+            prop_resp = await client.get("/healthz", headers={"traceparent": incoming})
+            assert prop_resp.headers["traceparent"].split("-")[1] == upstream_trace_id
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()

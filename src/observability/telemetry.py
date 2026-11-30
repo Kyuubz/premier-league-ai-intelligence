@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from opentelemetry import trace
+from opentelemetry.context import Context
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
@@ -23,9 +24,13 @@ def init_telemetry(service_name: str = "tactical-football-ai", enable_console_ex
 
 
 @contextmanager
-def traced_stage(span_name: str, attributes: dict[str, str | int | float] | None = None) -> Iterator[trace.Span]:
+def traced_stage(
+    span_name: str,
+    attributes: dict[str, str | int | float] | None = None,
+    context: Context | None = None,
+) -> Iterator[trace.Span]:
     tracer = init_telemetry()
-    with tracer.start_as_current_span(span_name) as span:
+    with tracer.start_as_current_span(span_name, context=context) as span:
         if attributes:
             for k, v in attributes.items():
                 span.set_attribute(k, v)
