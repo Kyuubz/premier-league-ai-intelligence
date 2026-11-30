@@ -16,14 +16,14 @@ Benchmarks are separated by execution mode so local SQL/vector ground-truth retr
 | Workload | Endpoint & Mode | Environment | Measured Latency |
 | :--- | :--- | :--- | :--- |
 | **Local API + SQL/pgvector Retrieval** | `GET /api/v1/matches/{match_id}/stream` (`deterministic_grounded` mode, `OPENAI_API_KEY` unset) | Local Docker `pgvector:pg17` + FastAPI (`scripts/locust.py`, measured via `X-Process-Time-Ms`) | **~61 ms p95** (graph execution / first-byte) |
-| **Cloud End-to-End LLM Streaming** | `GET /api/v1/matches/{match_id}/stream` (`openai` mode, `OPENAI_API_KEY` enabled) | Azure AKS + Azure PostgreSQL Flexible Server (`uksouth`) + external LLM API | **~400-900 ms TTFT** (dominated by external LLM inference + ~5-15 ms Azure DB RTT) |
+| **Cloud End-to-End LLM Streaming** | `GET /api/v1/matches/{match_id}/stream` (`openai` mode, `OPENAI_API_KEY` enabled) | Azure Container Apps (ACA) + Azure PostgreSQL Flexible Server (`uksouth`) + external LLM API | **~400-900 ms TTFT** (dominated by external LLM inference + ~5-15 ms Azure DB RTT) |
 
 ## Project Structure
 
 ```text
 ├── alembic/                 # Database schema migrations
 ├── docs/adr/                # Architecture Decision Records
-├── infra/terraform/         # Azure infrastructure definitions (AKS, Service Bus, PostgreSQL)
+├── infra/terraform/         # Azure infrastructure definitions (ACA, Service Bus, PostgreSQL)
 ├── scripts/                 # Operational utilities (DLQ replay CLI, Locust load test)
 ├── src/
 │   ├── agent/               # LangGraph hybrid RAG workflow
@@ -32,4 +32,5 @@ Benchmarks are separated by execution mode so local SQL/vector ground-truth retr
 │   ├── messaging/           # Service Bus FIFO session consumer and settlement logic
 │   └── observability/       # OpenTelemetry W3C traceparent setup
 └── tests/                   # Automated unit and integration test suite
+
 
