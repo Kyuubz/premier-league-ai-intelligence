@@ -69,3 +69,60 @@ async def test_langgraph_hybrid_rag_and_sse_stream():
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_out_of_order_ingestion_reconstructs_chronological_timeline():
+    engine = create_async_engine(DATABASE_URL)
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    match_id = "test_out_of_order_8658"
+
+    try:
+        async with session_factory() as s, s.begin():
+            await s.execute(delete(MatchEventRecord).where(MatchEventRecord.match_id == match_id))
+            await s.execute(delete(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id))
+            await s.execute(delete(TacticalSummaryRecord).where(TacticalSummaryRecord.match_id == match_id))
+
+        # Ingest late event (60s) BEFORE earlier event (15s)
+        async with session_factory() as s:
+            await ingest_event_idempotent(
+                s,
+                {
+                    "event_id": "evt_late_002",
+                    "match_id": match_id,
+                    "event_type": "GOAL",
+                    "team_name": "Croatia",
+                    "player_name": "Mario Mandžukić",
+                    "match_clock_sec": 60.0,
+                    "start_x": 115.0,
+                    "start_y": 40.0,
+                },
+                home_team="Croatia",
+                away_team="France",
+            )
+            await ingest_event_idempotent(
+                s,
+                {
+                    "event_id": "evt_early_001",
+                    "match_id": match_id,
+                    "event_type": "PASS",
+                    "team_name": "Croatia",
+                    "player_name": "Luka Modrić",
+                    "match_clock_sec": 15.0,
+                    "start_x": 55.0,
+                    "start_y": 40.0,
+                },
+                home_team="Croatia",
+                away_team="France",
+            )
+
+        from src.agent.tactical_graph import build_tactical_graph
+
+        async with session_factory() as s:
+            graph = build_tactical_graph(s)
+            state = await graph.ainvoke({"match_id": match_id, "question": "Summarize sequence"})
+
+        clocks = [e["match_clock_sec"] for e in state["recent_events"]]
+        assert clocks == [15.0, 60.0]
+        assert "Mario Mandžukić" in state["verdict_text"]
+    finally:
+        await engine.dispose()

@@ -68,7 +68,7 @@ def build_tactical_graph(session: AsyncSession):
             await session.execute(
                 select(MatchEventRecord)
                 .where(MatchEventRecord.match_id == match_id)
-                .order_by(desc(MatchEventRecord.match_clock_sec), desc(MatchEventRecord.id))
+                .order_by(desc(MatchEventRecord.match_clock_sec), desc(MatchEventRecord.event_id))
                 .limit(5)
             )
         ).scalars().all()
@@ -155,3 +155,4 @@ async def generate_and_persist_tactical_brief(
             embedding=deterministic_text_embedding(result["verdict_text"]),
         )
     return result
+
