@@ -32,6 +32,7 @@ class Base(DeclarativeBase):
 class MatchEventRecord(Base):
     __tablename__ = "match_events"
     __table_args__ = (
+        UniqueConstraint("match_id", "event_id", name="uq_match_events_match_id_event_id"),
         UniqueConstraint("payload_sha256", name="uq_match_events_payload_sha256"),
         Index("ix_match_events_match_id_clock", "match_id", "match_clock_sec"),
     )
@@ -94,3 +95,4 @@ class TacticalSummaryRecord(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+

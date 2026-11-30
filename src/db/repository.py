@@ -49,7 +49,7 @@ async def ingest_event_idempotent(
                 outcome=event_payload.get("outcome"),
                 raw_payload=event_payload,
             )
-            .on_conflict_do_nothing(index_elements=["payload_sha256"])
+            .on_conflict_do_nothing(index_elements=["match_id", "event_id"])
             .returning(MatchEventRecord.id)
         )
         inserted_id = (await session.execute(stmt)).scalar_one_or_none()
@@ -137,3 +137,4 @@ async def find_similar_tactical_moments(
     stmt = stmt.limit(limit)
     result = await session.execute(stmt)
     return list(result.scalars().all())
+
