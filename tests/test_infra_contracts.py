@@ -17,7 +17,9 @@ def test_terraform_provisions_fifo_sessions_and_pgvector():
     assert "requires_session                     = true" in tf
     assert "azurerm_postgresql_flexible_server" in tf
     assert 'value     = "VECTOR"' in tf
-    assert "azurerm_kubernetes_cluster" in tf
+    assert "azurerm_container_app_environment" in tf
+    assert "azurerm_container_app" in tf
+    assert "azure-servicebus" in tf
 
 
 def test_github_actions_ci_runs_pgvector_ruff_alembic_and_pytest():
@@ -28,3 +30,4 @@ def test_github_actions_ci_runs_pgvector_ruff_alembic_and_pytest():
     assert "ruff check" in step_cmds
     assert "alembic upgrade head" in step_cmds
     assert "pytest" in step_cmds
+
