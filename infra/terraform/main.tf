@@ -1,105 +1,173 @@
-﻿terraform {
+terraform {
   required_version = ">= 1.6.0"
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = "~> 3.110"
+      version = ">= 4.47.0"
     }
   }
 }
 
 provider "azurerm" {
+  subscription_id = var.subscription_id
   features {}
 }
 
-variable "environment" {
-  type    = string
-  default = "prod"
-}
-
-variable "location" {
-  type    = string
-  default = "uksouth"
-}
-
-variable "postgres_admin_password" {
-  type      = string
-  sensitive = true
-}
-
-variable "container_image" {
-  type    = string
-  default = "ghcr.io/kyuubz/tactical-ai:latest"
-}
-
-resource "azurerm_resource_group" "tactical" {
-  name     = "rg-tactical-ai-${var.environment}"
+resource "azurerm_resource_group" "rg" {
+  name     = "rg-${var.project_name}"
   location = var.location
 }
 
-resource "azurerm_log_analytics_workspace" "tactical" {
-  name                = "law-tactical-ai-${var.environment}"
-  location            = azurerm_resource_group.tactical.location
-  resource_group_name = azurerm_resource_group.tactical.name
-  sku                 = "PerGB2018"
-  retention_in_days   = 30
-}
-
-resource "azurerm_servicebus_namespace" "tactical" {
-  name                = "sb-tactical-ai-${var.environment}"
-  location            = azurerm_resource_group.tactical.location
-  resource_group_name = azurerm_resource_group.tactical.name
+resource "azurerm_servicebus_namespace" "sb" {
+  name                = "sb-${var.project_name}"
+  location            = azurerm_resource_group.rg.location
+  resource_group_name = azurerm_resource_group.rg.name
   sku                 = "Standard"
 }
 
 resource "azurerm_servicebus_queue" "match_events_fifo" {
   name                                 = "match-events-fifo"
-  namespace_id                         = azurerm_servicebus_namespace.tactical.id
+  namespace_id                         = azurerm_servicebus_namespace.sb.id
   requires_session                     = true
-  dead_lettering_on_message_expiration = true
   max_delivery_count                   = 5
+  lock_duration                        = "PT1M"
+  dead_lettering_on_message_expiration = true
 }
 
-resource "azurerm_postgresql_flexible_server" "tactical" {
-  name                   = "psql-tactical-ai-${var.environment}"
-  resource_group_name    = azurerm_resource_group.tactical.name
-  location               = azurerm_resource_group.tactical.location
-  version                = "16"
-  administrator_login    = "tactical_admin"
-  administrator_password = var.postgres_admin_password
-  storage_mb             = 32768
-  sku_name               = "B_Standard_B1ms"
+resource "azurerm_postgresql_flexible_server" "pg" {
+  name                          = "pg-${var.project_name}"
+  resource_group_name           = azurerm_resource_group.rg.name
+  location                      = azurerm_resource_group.rg.location
+  version                       = "17"
+  administrator_login           = var.postgres_admin_login
+  administrator_password        = var.postgres_admin_password
+  public_network_access_enabled = true
+  storage_mb                    = 32768
+  sku_name                      = "B_Standard_B1ms"
+  zone                          = "1"
 }
 
-resource "azurerm_postgresql_flexible_server_configuration" "pgvector" {
+resource "azurerm_postgresql_flexible_server_firewall_rule" "allow_azure_services" {
+  name             = "AllowAllWindowsAzureIps"
+  server_id        = azurerm_postgresql_flexible_server.pg.id
+  start_ip_address = "0.0.0.0"
+  end_ip_address   = "0.0.0.0"
+}
+
+resource "azurerm_postgresql_flexible_server_database" "tactical_db" {
+  name      = "tactical_engine"
+  server_id = azurerm_postgresql_flexible_server.pg.id
+  charset   = "UTF8"
+  collation = "en_US.utf8"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "pgvector_extension" {
   name      = "azure.extensions"
-  server_id = azurerm_postgresql_flexible_server.tactical.id
+  server_id = azurerm_postgresql_flexible_server.pg.id
   value     = "VECTOR"
 }
 
-resource "azurerm_container_app_environment" "tactical" {
-  name                       = "cae-tactical-ai-${var.environment}"
-  location                   = azurerm_resource_group.tactical.location
-  resource_group_name        = azurerm_resource_group.tactical.name
-  log_analytics_workspace_id = azurerm_log_analytics_workspace.tactical.id
+resource "azurerm_container_registry" "acr" {
+  name                = replace("acr${var.project_name}", "-", "")
+  resource_group_name = azurerm_resource_group.rg.name
+  location            = azurerm_resource_group.rg.location
+  sku                 = "Basic"
+  admin_enabled       = true
+}
+
+resource "azurerm_log_analytics_workspace" "logs" {
+  name                = "law-${var.project_name}"
+  location            = azurerm_resource_group.rg.location
+  resource_group_name = azurerm_resource_group.rg.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+}
+
+resource "azurerm_container_app_environment" "cae" {
+  name                       = "cae-${var.project_name}"
+  location                   = azurerm_resource_group.rg.location
+  resource_group_name        = azurerm_resource_group.rg.name
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.logs.id
+}
+
+locals {
+  database_url = "postgresql+asyncpg://${var.postgres_admin_login}:${var.postgres_admin_password}@${azurerm_postgresql_flexible_server.pg.fqdn}:5432/tactical_engine?ssl=require"
+  app_image    = "${azurerm_container_registry.acr.login_server}/tactical-engine:${var.image_tag}"
+}
+
+resource "azurerm_container_app_job" "alembic_migrate" {
+  name                         = "job-tactical-alembic"
+  location                     = azurerm_resource_group.rg.location
+  resource_group_name          = azurerm_resource_group.rg.name
+  container_app_environment_id = azurerm_container_app_environment.cae.id
+  replica_timeout_in_seconds   = 300
+  replica_retry_limit          = 1
+
+  identity {
+    type = "SystemAssigned"
+  }
+
+  manual_trigger_config {
+    parallelism              = 1
+    replica_completion_count = 1
+  }
+
+  secret {
+    name  = "database-url"
+    value = local.database_url
+  }
+
+  registry {
+    server               = azurerm_container_registry.acr.login_server
+    username             = azurerm_container_registry.acr.admin_username
+    password_secret_name = "acr-password"
+  }
+
+  secret {
+    name  = "acr-password"
+    value = azurerm_container_registry.acr.admin_password
+  }
+
+  template {
+    container {
+      name    = "alembic-migrate"
+      image   = local.app_image
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      command = ["alembic", "upgrade", "head"]
+
+      env {
+        name        = "DATABASE_URL"
+        secret_name = "database-url"
+      }
+    }
+  }
 }
 
 resource "azurerm_container_app" "api" {
-  name                         = "ca-tactical-api-${var.environment}"
-  container_app_environment_id = azurerm_container_app_environment.tactical.id
-  resource_group_name          = azurerm_resource_group.tactical.name
+  name                         = "ca-tactical-api"
+  container_app_environment_id = azurerm_container_app_environment.cae.id
+  resource_group_name          = azurerm_resource_group.rg.name
   revision_mode                = "Single"
 
-  template {
-    min_replicas = 0
-    max_replicas = 5
+  identity {
+    type = "SystemAssigned"
+  }
 
-    container {
-      name   = "tactical-api"
-      image  = var.container_image
-      cpu    = 0.5
-      memory = "1Gi"
-    }
+  secret {
+    name  = "database-url"
+    value = local.database_url
+  }
+
+  secret {
+    name  = "acr-password"
+    value = azurerm_container_registry.acr.admin_password
+  }
+
+  registry {
+    server               = azurerm_container_registry.acr.login_server
+    username             = azurerm_container_registry.acr.admin_username
+    password_secret_name = "acr-password"
   }
 
   ingress {
@@ -112,46 +180,93 @@ resource "azurerm_container_app" "api" {
       percentage      = 100
     }
   }
+
+  template {
+    min_replicas = 1
+    max_replicas = 3
+
+    container {
+      name   = "tactical-api"
+      image  = local.app_image
+      cpu    = 0.5
+      memory = "1Gi"
+
+      env {
+        name        = "DATABASE_URL"
+        secret_name = "database-url"
+      }
+    }
+  }
 }
 
-resource "azurerm_container_app" "session_worker" {
-  name                         = "ca-tactical-worker-${var.environment}"
-  container_app_environment_id = azurerm_container_app_environment.tactical.id
-  resource_group_name          = azurerm_resource_group.tactical.name
+resource "azurerm_container_app" "worker" {
+  name                         = "ca-tactical-worker"
+  container_app_environment_id = azurerm_container_app_environment.cae.id
+  resource_group_name          = azurerm_resource_group.rg.name
   revision_mode                = "Single"
 
+  identity {
+    type = "SystemAssigned"
+  }
+
   secret {
-    name  = "sb-connection-string"
-    value = azurerm_servicebus_namespace.tactical.default_primary_connection_string
+    name  = "database-url"
+    value = local.database_url
+  }
+
+  secret {
+    name  = "sb-conn"
+    value = azurerm_servicebus_namespace.sb.default_primary_connection_string
+  }
+
+  secret {
+    name  = "acr-password"
+    value = azurerm_container_registry.acr.admin_password
+  }
+
+  registry {
+    server               = azurerm_container_registry.acr.login_server
+    username             = azurerm_container_registry.acr.admin_username
+    password_secret_name = "acr-password"
   }
 
   template {
-    min_replicas = 0
-    max_replicas = 10
-
-    container {
-      name    = "session-worker"
-      image   = var.container_image
-      cpu     = 0.5
-      memory  = "1Gi"
-      command = ["python", "-m", "src.messaging.servicebus_adapter"]
-
-      env {
-        name        = "AZURE_SERVICEBUS_CONNECTION_STRING"
-        secret_name = "sb-connection-string"
-      }
-    }
+    min_replicas = 1
+    max_replicas = 5
 
     custom_scale_rule {
-      name             = "servicebus-fifo-scaler"
+      name             = "servicebus-fifo-queue"
       custom_rule_type = "azure-servicebus"
       metadata = {
         queueName    = azurerm_servicebus_queue.match_events_fifo.name
         messageCount = "5"
       }
       authentication {
-        secret_name       = "sb-connection-string"
+        secret_name       = "sb-conn"
         trigger_parameter = "connection"
+      }
+    }
+
+    container {
+      name    = "tactical-worker"
+      image   = local.app_image
+      cpu     = 0.5
+      memory  = "1Gi"
+      command = ["python", "-m", "src.messaging.servicebus_adapter"]
+
+      env {
+        name        = "DATABASE_URL"
+        secret_name = "database-url"
+      }
+
+      env {
+        name        = "AZURE_SERVICEBUS_CONNECTION_STRING"
+        secret_name = "sb-conn"
+      }
+
+      env {
+        name  = "AZURE_SERVICEBUS_QUEUE_NAME"
+        value = azurerm_servicebus_queue.match_events_fifo.name
       }
     }
   }
