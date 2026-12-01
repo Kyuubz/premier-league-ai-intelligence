@@ -12,3 +12,4 @@ env/
 
 # Environment configurations
 .env
+evals/report.json

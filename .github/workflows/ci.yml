@@ -51,6 +51,8 @@ jobs:
 
       - name: Run Pytest suite (Idempotency, pgvector, Service Bus FIFO/DLQ, LangGraph SSE)
         run: pytest -v
+      - name: Run tactical eval suite
+        run: python -m evals.run_eval --strict
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
