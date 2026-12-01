@@ -104,6 +104,9 @@ class MatchSessionWorker:
         for msg in messages:
             outcome = await self.process_message(receiver, msg)
             counts[outcome] += 1
+            if outcome == "abandoned":
+                # Halt batch immediately to preserve strict FIFO ordering within the session
+                break
         return counts
 
 
