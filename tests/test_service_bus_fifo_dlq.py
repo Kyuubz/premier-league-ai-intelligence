@@ -56,7 +56,7 @@ class _FlakySessionFactory:
 
 
 @pytest.mark.asyncio
-async def test_fifo_session_poison_pill_dlq_and_replay(throwaway_session_factory):
+async def test_fifo_dlq_and_replay(throwaway_session_factory):
     match_id = "test_sb_fifo_8658"
 
     broker = InMemorySessionBroker()
@@ -152,7 +152,7 @@ async def test_fifo_session_poison_pill_dlq_and_replay(throwaway_session_factory
 
 
 @pytest.mark.asyncio
-async def test_transient_abandon_halts_batch_and_preserves_fifo_redelivery_order(throwaway_session_factory):
+async def test_abandon_halts_fifo_batch(throwaway_session_factory):
     match_id = "test_sb_abandon_fifo"
     broker = InMemorySessionBroker()
 

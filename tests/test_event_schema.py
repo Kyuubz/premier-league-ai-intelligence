@@ -12,7 +12,7 @@ class _UnreachableSessionFactory:
 
 
 @pytest.mark.asyncio
-async def test_bad_float_payload_goes_straight_to_dlq_without_retry():
+async def test_invalid_float_sent_to_dlq():
     broker = InMemorySessionBroker()
     broker.send(
         BrokerMessage(

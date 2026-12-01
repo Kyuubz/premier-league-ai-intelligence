@@ -9,7 +9,7 @@ from scripts.generator import generate_synthetic_stream
 from src.schemas.events import EventType, MatchEvent
 
 
-def test_match_event_schema_valid_and_aliases():
+def test_event_schema_valid_aliases():
     event = MatchEvent(
         event_id=1,
         match_id="SYNTH-8650",
@@ -31,7 +31,7 @@ def test_match_event_schema_valid_and_aliases():
     assert event.is_synthetic is True
 
 
-def test_match_event_schema_rejects_bad_floats_and_out_of_bounds():
+def test_event_schema_rejects_invalid_values():
     with pytest.raises(ValidationError):
         MatchEvent(
             event_id="evt-1",
@@ -57,7 +57,7 @@ def test_match_event_schema_rejects_bad_floats_and_out_of_bounds():
         )
 
 
-def test_parameterized_match_id_loads_matching_parquet(tmp_path, monkeypatch):
+def test_generator_loads_match_parquet(tmp_path, monkeypatch):
     sample_df = pd.DataFrame(
         [
             {"team": "Croatia", "player": "Luka Modric"},
@@ -78,7 +78,7 @@ def test_parameterized_match_id_loads_matching_parquet(tmp_path, monkeypatch):
         MatchEvent.model_validate(raw)
 
 
-def test_causal_transitions_and_monotonic_timing():
+def test_generator_causal_transitions():
     rosters = {
         "England": ["Jordan Pickford", "Harry Kane", "Raheem Sterling"],
         "France": ["Hugo Lloris", "Kylian Mbappe", "Antoine Griezmann"],
