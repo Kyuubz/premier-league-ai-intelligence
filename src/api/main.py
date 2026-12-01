@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import json
 import time
 from collections.abc import AsyncGenerator
@@ -10,6 +10,7 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.agent.foundry_client import get_tactical_llm
 from src.agent.tactical_graph import generate_and_persist_tactical_brief
 from src.db.session import AsyncSessionLocal
 from src.observability.telemetry import init_telemetry, traced_stage
@@ -60,7 +61,7 @@ async def stream_tactical_brief(
     ] = "Summarize tactical momentum and verified scoreline",
 ) -> StreamingResponse:
     with traced_stage("rag.generate_tactical_brief", {"match.id": match_id}):
-        result = await generate_and_persist_tactical_brief(session, match_id=match_id, question=question)
+        result = await generate_and_persist_tactical_brief(session, match_id=match_id, question=question, llm=get_tactical_llm())
 
     async def event_generator() -> AsyncGenerator[str, None]:
         meta_payload = json.dumps({"type": "facts", "data": result["structured_json"]})

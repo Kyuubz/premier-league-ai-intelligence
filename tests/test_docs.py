@@ -6,7 +6,7 @@ from httpx import ASGITransport, AsyncClient
 from src.api.main import app, get_db_session
 
 
-def test_adrs_and_readme():
+def test_adrs_readme():
     adrs = sorted(Path("docs/adr").glob("*.md"))
     assert len(adrs) == 3
     readme = Path("README.md").read_text(encoding="utf-8")
@@ -18,7 +18,7 @@ def test_adrs_and_readme():
 
 
 @pytest.mark.asyncio
-async def test_otel_trace_headers(throwaway_session_factory):
+async def test_otel_headers(throwaway_session_factory):
     async def override_get_db():
         async with throwaway_session_factory() as s:
             yield s

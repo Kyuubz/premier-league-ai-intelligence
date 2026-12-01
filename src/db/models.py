@@ -1,4 +1,4 @@
-﻿from datetime import datetime
+from datetime import datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
@@ -90,6 +90,7 @@ class TacticalSummaryRecord(Base):
     trigger_event_type: Mapped[str] = mapped_column(String(32), nullable=False)
     match_clock_sec: Mapped[float] = mapped_column(Float, nullable=False)
     verdict_text: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(128), nullable=False, server_default="deterministic-sha256-v1")
     structured_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     embedding: Mapped[list[float]] = mapped_column(Vector(1536), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
