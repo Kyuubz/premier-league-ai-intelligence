@@ -1,158 +1,270 @@
-﻿import hashlib
-import math
-import os
+from __future__ import annotations
+
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
-from sqlalchemy import desc, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.agent.llm_seam import DeterministicLLM, TacticalLLM
 from src.db.models import MatchEventRecord, MatchStateSnapshot
-from src.db.repository import find_similar_tactical_moments, save_tactical_summary
+from src.db.repository import find_similar_tactical_moments
+
+ATTACKER_SYSTEM_PROMPT = (
+    "You are an elite Attacking Tactical Analyst (Pep Guardiola / Jürgen Klopp school). "
+    "Analyze progressive entries, xG threat creation, half-space overloads, and counter-pressing triggers "
+    "using ONLY verified match facts."
+)
+
+DEFENDER_SYSTEM_PROMPT = (
+    "You are an elite Defensive & Structural Analyst (Diego Simeone / Carlo Ancelotti school). "
+    "Analyze low-block compactness, transition vulnerability, rest-defense coverage, and pressing traps "
+    "using ONLY verified match facts."
+)
+
+SYNTHESIZER_SYSTEM_PROMPT = (
+    "You are the Head Match Intelligence Director. Synthesize the Attacker and Defender theses into a "
+    "concise, authoritative tactical verdict without altering any verified scoreline, team name, or possession figure."
+)
 
 
-class TacticalAgentState(TypedDict, total=False):
+class TacticalGraphState(TypedDict, total=False):
     match_id: str
     question: str
     exact_facts: dict[str, Any]
     recent_events: list[dict[str, Any]]
-    similar_summaries: list[str]
+    similar_moments: list[dict[str, Any]]
+    attacker_notes: str
+    defender_notes: str
     verdict_text: str
-    structured_json: dict[str, Any]
+    source_mode: str
+    verification_passed: bool
 
 
-def deterministic_text_embedding(text: str, dim: int = 1536) -> list[float]:
-    """Deterministic unit-norm 1536-d embedding fallback when no external embedding API is configured."""
-    digest = hashlib.sha256(text.encode("utf-8")).digest()
-    raw = [((digest[i % len(digest)] / 255.0) * 2.0 - 1.0) for i in range(dim)]
-    norm = math.sqrt(sum(v * v for v in raw)) or 1.0
-    return [v / norm for v in raw]
+def _verify_claims_against_facts(text: str, exact_facts: dict[str, Any]) -> bool:
+    scoreline = str(exact_facts.get("scoreline", ""))
+    home_team = str(exact_facts.get("home_team", ""))
+    away_team = str(exact_facts.get("away_team", ""))
+    home_poss = str(exact_facts.get("home_possession_pct", ""))
+    if scoreline and scoreline not in text:
+        return False
+    if home_team and home_team not in text:
+        return False
+    if away_team and away_team not in text:
+        return False
+    return not (home_poss and home_poss not in text)
 
 
-def build_tactical_graph(session: AsyncSession):
-    """Compiles a 3-node LangGraph Hybrid RAG workflow backed by PostgreSQL + pgvector."""
+def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = None):
+    active_llm: TacticalLLM = llm or DeterministicLLM()
+    fallback_llm = DeterministicLLM()
 
-    async def fetch_match_facts(state: TacticalAgentState) -> TacticalAgentState:
+    async def fetch_facts(state: TacticalGraphState) -> dict[str, Any]:
         match_id = state["match_id"]
         snap = (
-            await session.execute(
+            await db_session.execute(
                 select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id)
             )
         ).scalar_one_or_none()
+
+        events = (
+            await db_session.execute(
+                select(MatchEventRecord)
+                .where(MatchEventRecord.match_id == match_id)
+                .order_by(MatchEventRecord.match_clock_sec.asc(), MatchEventRecord.id.asc())
+            )
+        ).scalars().all()
+
+        recent = [
+            {
+                "event_id": e.event_id,
+                "event_type": e.event_type,
+                "team_name": e.team_name,
+                "player_name": e.player_name,
+                "match_clock_sec": e.match_clock_sec,
+                "start_x": e.start_x,
+                "start_y": e.start_y,
+                "outcome": e.outcome,
+            }
+            for e in events[-15:]
+        ]
 
         if snap is None:
             exact_facts = {
                 "match_id": match_id,
                 "home_team": "Home",
                 "away_team": "Away",
+                "scoreline": "Home 0-0 Away",
                 "home_score": 0,
                 "away_score": 0,
-                "event_count": 0,
-                "possession_share": {},
+                "verified_event_count": 0,
+                "home_possession_pct": 50.0,
+                "away_possession_pct": 50.0,
+                "final_third_entries": 0,
+                "latest_event_type": "NONE",
+                "latest_key_player": "N/A",
             }
         else:
-            poss = (snap.stats_json or {}).get("possession_events", {})
-            total_poss = sum(poss.values()) or 1
-            share = {team: round((cnt / total_poss) * 100.0, 1) for team, cnt in poss.items()}
+            home_events = sum(1 for e in events if e.team_name == snap.home_team)
+            away_events = sum(1 for e in events if e.team_name == snap.away_team)
+            total_poss = (home_events + away_events) or 1
+            home_pct = round(100.0 * home_events / total_poss, 1)
+            away_pct = round(100.0 - home_pct, 1)
+            final_third = sum(1 for e in events if e.start_x >= 80.0)
+            latest = recent[-1] if recent else {}
             exact_facts = {
                 "match_id": match_id,
                 "home_team": snap.home_team,
                 "away_team": snap.away_team,
+                "scoreline": f"{snap.home_team} {snap.home_score}-{snap.away_score} {snap.away_team}",
                 "home_score": snap.home_score,
                 "away_score": snap.away_score,
-                "event_count": snap.event_count,
-                "possession_share": share,
+                "verified_event_count": snap.event_count,
+                "home_possession_pct": home_pct,
+                "away_possession_pct": away_pct,
+                "final_third_entries": final_third,
+                "latest_event_type": latest.get("event_type", "NONE"),
+                "latest_key_player": latest.get("player_name", "N/A"),
             }
 
-        recent_rows = (
-            await session.execute(
-                select(MatchEventRecord)
-                .where(MatchEventRecord.match_id == match_id)
-                .order_by(desc(MatchEventRecord.match_clock_sec), desc(MatchEventRecord.event_id))
-                .limit(5)
-            )
-        ).scalars().all()
+        return {"exact_facts": exact_facts, "recent_events": recent}
 
-        recent_events = [
-            {
-                "event_id": r.event_id,
-                "event_type": r.event_type,
-                "team_name": r.team_name,
-                "player_name": r.player_name,
-                "match_clock_sec": r.match_clock_sec,
-            }
-            for r in reversed(recent_rows)
-        ]
-        return {"exact_facts": exact_facts, "recent_events": recent_events}
-
-    async def retrieve_tactical_context(state: TacticalAgentState) -> TacticalAgentState:
-        query_vec = deterministic_text_embedding(state.get("question", "tactical summary"))
-        matches = await find_similar_tactical_moments(
-            session, query_vec, limit=3, match_id=state["match_id"]
-        )
-        return {"similar_summaries": [m.verdict_text for m in matches]}
-
-    async def synthesize_verdict(state: TacticalAgentState) -> TacticalAgentState:
+    async def retrieve_moments(state: TacticalGraphState) -> dict[str, Any]:
         facts = state["exact_facts"]
-        recent = state.get("recent_events", [])
-        prior = state.get("similar_summaries", [])
-
-        scoreline = f"{facts['home_team']} {facts['home_score']}-{facts['away_score']} {facts['away_team']}"
-        poss_str = ", ".join(f"{k}: {v}%" for k, v in facts.get("possession_share", {}).items()) or "N/A"
-        last_action = (
-            f"{recent[-1]['team_name']} {recent[-1]['event_type']} by {recent[-1]['player_name']} "
-            f"at {recent[-1]['match_clock_sec']}s"
-            if recent
-            else "no recorded actions yet"
+        query_text = f"{state.get('question', '')} | {facts['scoreline']} | {facts['latest_event_type']}"
+        query_vec = await active_llm.embed(query_text)
+        rows = await find_similar_tactical_moments(
+            db_session, query_vec, limit=3, match_id=state["match_id"]
         )
+        moments = [
+            {
+                "trigger_event_id": r.trigger_event_id,
+                "trigger_event_type": r.trigger_event_type,
+                "match_clock_sec": r.match_clock_sec,
+                "verdict_text": r.verdict_text,
+            }
+            for r in rows
+        ]
+        return {"similar_moments": moments}
 
-        # Guardrail: LLM strictly consumes SQL-verified facts and recent events, and does not hallucinate any additional match state.
-        verdict = (
-            f"Scoreline: {scoreline} ({facts['event_count']} verified events; possession {poss_str}). "
-            f"Latest action: {last_action}."
+    async def attacker_lens(state: TacticalGraphState) -> dict[str, Any]:
+        facts = state["exact_facts"]
+        notes = (
+            f"{facts['home_team']} vs {facts['away_team']} registered {facts['final_third_entries']} "
+            f"final-third entries; latest threat via {facts['latest_event_type']} ({facts['latest_key_player']})."
         )
-        if prior:
-            verdict += f" Historical context: {prior[0]}"
+        return {"attacker_notes": notes}
 
-        structured = {
-            "scoreline": scoreline,
-            "verified_event_count": facts["event_count"],
-            "possession_share": facts["possession_share"],
-            "source_mode": "openai" if os.getenv("OPENAI_API_KEY") else "deterministic_grounded",
+    async def defender_lens(state: TacticalGraphState) -> dict[str, Any]:
+        facts = state["exact_facts"]
+        notes = (
+            f"Defensive block faces {facts['home_possession_pct']}%/{facts['away_possession_pct']}% "
+            f"territory split across {facts['verified_event_count']} tracked actions."
+        )
+        return {"defender_notes": notes}
+
+    async def synthesizer(state: TacticalGraphState) -> dict[str, Any]:
+        briefing = await active_llm.synthesize(
+            question=state.get("question", "Provide live tactical analysis"),
+            exact_facts=state["exact_facts"],
+            similar_moments=state.get("similar_moments", []),
+            attacker_notes=state.get("attacker_notes", ""),
+            defender_notes=state.get("defender_notes", ""),
+        )
+        return {
+            "verdict_text": briefing.verdict_text,
+            "source_mode": briefing.source_mode,
         }
-        return {"verdict_text": verdict, "structured_json": structured}
 
-    graph = StateGraph(TacticalAgentState)
-    graph.add_node("fetch_match_facts", fetch_match_facts)
-    graph.add_node("retrieve_tactical_context", retrieve_tactical_context)
-    graph.add_node("synthesize_verdict", synthesize_verdict)
+    async def verify_claims(state: TacticalGraphState) -> dict[str, Any]:
+        facts = state["exact_facts"]
+        verdict = state.get("verdict_text", "")
+        if _verify_claims_against_facts(verdict, facts):
+            return {"verification_passed": True}
 
-    graph.add_edge(START, "fetch_match_facts")
-    graph.add_edge("fetch_match_facts", "retrieve_tactical_context")
-    graph.add_edge("retrieve_tactical_context", "synthesize_verdict")
-    graph.add_edge("synthesize_verdict", END)
+        retry_briefing = await active_llm.synthesize(
+            question=(
+                f"{state.get('question', '')} "
+                f"(STRICT: Must cite exact scoreline '{facts['scoreline']}' and possession '{facts['home_possession_pct']}%')"
+            ),
+            exact_facts=facts,
+            similar_moments=state.get("similar_moments", []),
+            attacker_notes=state.get("attacker_notes", ""),
+            defender_notes=state.get("defender_notes", ""),
+        )
+        if _verify_claims_against_facts(retry_briefing.verdict_text, facts):
+            return {
+                "verdict_text": retry_briefing.verdict_text,
+                "source_mode": retry_briefing.source_mode,
+                "verification_passed": True,
+            }
 
-    return graph.compile()
+        safe_briefing = await fallback_llm.synthesize(
+            question=state.get("question", ""),
+            exact_facts=facts,
+            similar_moments=state.get("similar_moments", []),
+            attacker_notes=state.get("attacker_notes", ""),
+            defender_notes=state.get("defender_notes", ""),
+        )
+        return {
+            "verdict_text": safe_briefing.verdict_text,
+            "source_mode": safe_briefing.source_mode,
+            "verification_passed": False,
+        }
 
+    builder = StateGraph(TacticalGraphState)
+    builder.add_node("fetch_facts", fetch_facts)
+    builder.add_node("retrieve_moments", retrieve_moments)
+    builder.add_node("attacker_lens", attacker_lens)
+    builder.add_node("defender_lens", defender_lens)
+    builder.add_node("synthesizer", synthesizer)
+    builder.add_node("verify_claims", verify_claims)
+
+    builder.add_edge(START, "fetch_facts")
+    builder.add_edge("fetch_facts", "retrieve_moments")
+    builder.add_edge("retrieve_moments", "attacker_lens")
+    builder.add_edge("retrieve_moments", "defender_lens")
+    builder.add_edge(["attacker_lens", "defender_lens"], "synthesizer")
+    builder.add_edge("synthesizer", "verify_claims")
+    builder.add_edge("verify_claims", END)
+
+    return builder.compile()
 
 async def generate_and_persist_tactical_brief(
-    session: AsyncSession,
+    db_session: AsyncSession,
     match_id: str,
-    question: str = "Analyze current match momentum and scoreline",
-    trigger_event_id: str | None = None,
-) -> TacticalAgentState:
-    app = build_tactical_graph(session)
-    result: TacticalAgentState = await app.ainvoke({"match_id": match_id, "question": question})
-    if trigger_event_id:
-        await save_tactical_summary(
-            session,
-            match_id=match_id,
-            trigger_event_id=trigger_event_id,
-            trigger_event_type="TACTICAL_BRIEF",
-            match_clock_sec=0.0,
-            verdict_text=result["verdict_text"],
-            structured_json=result["structured_json"],
-            embedding=deterministic_text_embedding(result["verdict_text"]),
-        )
-    return result
+    question: str = "Provide live tactical analysis",
+    llm: TacticalLLM | None = None,
+) -> dict[str, Any]:
+    from src.db.repository import save_tactical_summary
 
+    active_llm: TacticalLLM = llm or DeterministicLLM()
+    graph = build_tactical_graph(db_session, llm=active_llm)
+    state = await graph.ainvoke({"match_id": match_id, "question": question})
+
+    facts = state.get("exact_facts", {})
+    verdict_text = state.get("verdict_text", "")
+    recent = state.get("recent_events") or []
+    latest = recent[-1] if recent else {}
+
+    structured_json = {
+        **facts,
+        "source_mode": state.get("source_mode", "deterministic_grounded"),
+        "verification_passed": state.get("verification_passed", True),
+    }
+
+    if facts.get("verified_event_count", 0) > 0 and verdict_text:
+        await db_session.commit()
+        embedding = await active_llm.embed(verdict_text)
+        await save_tactical_summary(
+            db_session,
+            match_id=match_id,
+            trigger_event_id=str(latest.get("event_id", "latest")),
+            trigger_event_type=str(latest.get("event_type", "SNAPSHOT")),
+            match_clock_sec=float(latest.get("match_clock_sec", 0.0)),
+            verdict_text=verdict_text,
+            structured_json=structured_json,
+            embedding=embedding,
+        )
+
+    return {**state, "structured_json": structured_json}
