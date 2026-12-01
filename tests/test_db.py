@@ -10,7 +10,7 @@ from src.db.repository import (
 
 
 @pytest.mark.asyncio
-async def test_idempotent_ingest_and_vector_search(throwaway_session_factory):
+async def test_ingest_and_vector_search(throwaway_session_factory):
     test_match_id = "test_match_8658_idempotency"
     sample_goal = {
         "event_id": "evt_goal_001",

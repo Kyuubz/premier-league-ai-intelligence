@@ -134,7 +134,11 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         query_text = f"{state.get('question', '')} | {facts['scoreline']} | {facts['latest_event_type']}"
         query_vec = await active_llm.embed(query_text)
         rows = await find_similar_tactical_moments(
-            db_session, query_vec, limit=3, match_id=state["match_id"]
+            db_session,
+            query_vec,
+            limit=3,
+            match_id=state["match_id"],
+            embedding_model=active_llm.model_name,
         )
         moments = [
             {
@@ -253,7 +257,12 @@ async def generate_and_persist_tactical_brief(
         "verification_passed": state.get("verification_passed", True),
     }
 
-    if facts.get("verified_event_count", 0) > 0 and verdict_text:
+    source_mode = state.get("source_mode", "deterministic_grounded")
+    if (
+        facts.get("verified_event_count", 0) > 0
+        and verdict_text
+        and source_mode != "deterministic_grounded"
+    ):
         await db_session.commit()
         embedding = await active_llm.embed(verdict_text)
         await save_tactical_summary(
@@ -265,6 +274,7 @@ async def generate_and_persist_tactical_brief(
             verdict_text=verdict_text,
             structured_json=structured_json,
             embedding=embedding,
+            embedding_model=active_llm.model_name,
         )
 
     return {**state, "structured_json": structured_json}

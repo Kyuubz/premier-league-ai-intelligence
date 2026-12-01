@@ -1,14 +1,14 @@
 from pathlib import Path
 
 
-def test_dockerfile_hardening():
+def test_dockerfile():
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
     assert "USER appuser" in dockerfile
     assert "HEALTHCHECK" in dockerfile
     assert '"src.api.main:app"' in dockerfile
 
 
-def test_ci_workflow_steps():
+def test_ci_workflow():
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "pgvector/pgvector:pg17" in ci
     assert "ruff check" in ci

@@ -25,12 +25,12 @@ class _HallucinatingLLM:
         )
 
 
-def test_deterministic_llm_satisfies_protocol():
+def test_llm_protocol():
     llm = DeterministicLLM()
     assert isinstance(llm, TacticalLLM)
 
 
-def test_no_eventhub_references_remain():
+def test_no_eventhubs():
     for folder in ("src", "scripts"):
         for py_file in Path(folder).rglob("*.py"):
             text = py_file.read_text(encoding="utf-8")
@@ -40,7 +40,7 @@ def test_no_eventhub_references_remain():
 
 
 @pytest.mark.asyncio
-async def test_verify_node_falls_back_on_hallucination(throwaway_session_factory):
+async def test_verify_fallback(throwaway_session_factory):
     match_id = "test_verify_fallback"
     async with throwaway_session_factory() as s:
         await ingest_event_idempotent(

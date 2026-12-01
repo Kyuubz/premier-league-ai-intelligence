@@ -3,7 +3,7 @@ import json
 import pytest
 
 from src.messaging.consumer import BrokerMessage, MatchSessionWorker
-from tests.test_service_bus_fifo_dlq import InMemorySessionBroker
+from tests.test_fifo import InMemorySessionBroker
 
 
 class _UnreachableSessionFactory:
@@ -12,7 +12,7 @@ class _UnreachableSessionFactory:
 
 
 @pytest.mark.asyncio
-async def test_invalid_float_sent_to_dlq():
+async def test_invalid_float_dlq():
     broker = InMemorySessionBroker()
     broker.send(
         BrokerMessage(

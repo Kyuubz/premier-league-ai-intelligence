@@ -76,7 +76,7 @@ class _FakeServiceBusClient:
         return self.receiver
 
 
-def test_json_log_formatter():
+def test_json_logs():
     formatter = StructuredJsonFormatter()
     record = logging.LogRecord(
         name="tactical.worker",
@@ -96,7 +96,7 @@ def test_json_log_formatter():
 
 
 @pytest.mark.asyncio
-async def test_worker_loop_next_session_shutdown(throwaway_session_factory):
+async def test_loop_shutdown(throwaway_session_factory):
     stop_event = asyncio.Event()
     renewer = _FakeLockRenewer()
     raw_msg = _FakeRawServiceBusMessage(

@@ -1,4 +1,4 @@
-﻿import hashlib
+import hashlib
 import json
 from typing import Any
 
@@ -10,7 +10,9 @@ from src.db.models import MatchEventRecord, MatchStateSnapshot, TacticalSummaryR
 
 
 def compute_payload_sha256(payload: dict[str, Any]) -> str:
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    canonical = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -105,6 +107,7 @@ async def save_tactical_summary(
     verdict_text: str,
     structured_json: dict[str, Any],
     embedding: list[float],
+    embedding_model: str = "deterministic-sha256-v1",
 ) -> None:
     async with session.begin():
         stmt = (
@@ -116,6 +119,7 @@ async def save_tactical_summary(
                 match_clock_sec=match_clock_sec,
                 verdict_text=verdict_text,
                 structured_json=structured_json,
+                embedding_model=embedding_model,
                 embedding=embedding,
             )
             .on_conflict_do_nothing(index_elements=["trigger_event_id"])
@@ -128,13 +132,15 @@ async def find_similar_tactical_moments(
     query_embedding: list[float],
     limit: int = 3,
     match_id: str | None = None,
+    embedding_model: str | None = None,
 ) -> list[TacticalSummaryRecord]:
     stmt = select(TacticalSummaryRecord).order_by(
         TacticalSummaryRecord.embedding.cosine_distance(query_embedding)
     )
     if match_id is not None:
         stmt = stmt.where(TacticalSummaryRecord.match_id == match_id)
+    if embedding_model is not None:
+        stmt = stmt.where(TacticalSummaryRecord.embedding_model == embedding_model)
     stmt = stmt.limit(limit)
     result = await session.execute(stmt)
     return list(result.scalars().all())
-
