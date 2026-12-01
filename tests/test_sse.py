@@ -9,7 +9,7 @@ from src.db.repository import ingest_event_idempotent
 
 
 @pytest.mark.asyncio
-async def test_rag_stream(throwaway_session_factory):
+async def test_stream(throwaway_session_factory):
     match_id = "test_rag_sse_8658"
 
     async def override_get_db():
@@ -61,8 +61,8 @@ async def test_rag_stream(throwaway_session_factory):
 
 
 @pytest.mark.asyncio
-async def test_out_of_order(throwaway_session_factory):
-    match_id = "test_out_of_order_8658"
+async def test_ordering(throwaway_session_factory):
+    match_id = "test_ordering_8658"
 
     async with throwaway_session_factory() as s:
         await ingest_event_idempotent(

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -5,10 +6,15 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.agent.foundry_client import get_tactical_llm
+from src.agent.llm_seam import TacticalLLM
+from src.agent.tactical_graph import generate_and_persist_tactical_brief
 from src.db.repository import ingest_event_idempotent
 from src.schemas.events import MatchEvent
 
 logger = logging.getLogger(__name__)
+
+HIGH_IMPACT_EVENTS = frozenset({"GOAL", "PENALTY", "RED_CARD"})
 
 
 class BrokerMessage:
@@ -48,13 +54,36 @@ class MatchSessionWorker:
         session_factory: async_sessionmaker[AsyncSession],
         home_team: str = "Home",
         away_team: str = "Away",
+        llm: TacticalLLM | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.home_team = home_team
         self.away_team = away_team
+        self._llm = llm
+        self._summary_tasks: set[asyncio.Task[None]] = set()
 
     def _parse_and_validate(self, raw_body: str) -> MatchEvent:
         return MatchEvent.model_validate_json(raw_body)
+
+    async def _summarize_high_impact_event(self, match_id: str, event_type: str) -> None:
+        active_llm = self._llm or get_tactical_llm()
+        question = f"Analyze tactical impact of latest {event_type} in match {match_id}."
+        try:
+            async with self.session_factory() as fresh_session:
+                await generate_and_persist_tactical_brief(
+                    fresh_session,
+                    match_id=match_id,
+                    question=question,
+                    llm=active_llm,
+                )
+        except Exception:
+            logger.exception(
+                "Background tactical summary failed for match %s (%s)", match_id, event_type
+            )
+
+    async def drain_summary_tasks(self) -> None:
+        if self._summary_tasks:
+            await asyncio.gather(*list(self._summary_tasks), return_exceptions=True)
 
     async def process_message(
         self, receiver: SessionReceiverProtocol | Any, message: BrokerMessage
@@ -78,13 +107,21 @@ class MatchSessionWorker:
         payload = event.model_dump(mode="json")
         try:
             async with self.session_factory() as db_session:
-                await ingest_event_idempotent(
+                inserted = await ingest_event_idempotent(
                     db_session,
                     payload,
                     home_team=event.home_team or self.home_team,
                     away_team=event.away_team or self.away_team,
                 )
             await receiver.complete_message(message)
+
+            if inserted and event.event_type.upper() in HIGH_IMPACT_EVENTS:
+                task = asyncio.create_task(
+                    self._summarize_high_impact_event(event.match_id, event.event_type.upper())
+                )
+                self._summary_tasks.add(task)
+                task.add_done_callback(self._summary_tasks.discard)
+
             return "completed"
         except Exception:
             logger.exception("Transient failure processing message %s; abandoning for retry", message.message_id)

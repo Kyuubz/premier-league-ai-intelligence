@@ -12,7 +12,7 @@ class _UnreachableSessionFactory:
 
 
 @pytest.mark.asyncio
-async def test_invalid_float_dlq():
+async def test_nan_dlq():
     broker = InMemorySessionBroker()
     broker.send(
         BrokerMessage(

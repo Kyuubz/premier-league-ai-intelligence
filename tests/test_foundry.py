@@ -17,7 +17,7 @@ from src.db.repository import (
 )
 
 
-def test_llm_factory(monkeypatch):
+def test_factory(monkeypatch):
     monkeypatch.delenv("FOUNDRY_PROJECT_ENDPOINT", raising=False)
     assert isinstance(get_tactical_llm(), DeterministicLLM)
 
@@ -31,7 +31,7 @@ def test_llm_factory(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_sdk_fallback():
+async def test_fallback():
     briefing = TacticalBriefing(
         headline="Croatia 1-0 France",
         attacker_thesis="Half-space overload unlocked central shot.",
@@ -107,7 +107,7 @@ async def test_sdk_fallback():
 
 
 @pytest.mark.asyncio
-async def test_embedder_isolation(throwaway_session_factory):
+async def test_isolation(throwaway_session_factory):
     match_id = "test_embed_isolation"
     async with throwaway_session_factory() as s:
         await save_tactical_summary(

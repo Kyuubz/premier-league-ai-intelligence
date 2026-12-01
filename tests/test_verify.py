@@ -25,7 +25,7 @@ class _HallucinatingLLM:
         )
 
 
-def test_llm_protocol():
+def test_protocol():
     llm = DeterministicLLM()
     assert isinstance(llm, TacticalLLM)
 
@@ -40,8 +40,8 @@ def test_no_eventhubs():
 
 
 @pytest.mark.asyncio
-async def test_verify_fallback(throwaway_session_factory):
-    match_id = "test_verify_fallback"
+async def test_fallback(throwaway_session_factory):
+    match_id = "test_fallback"
     async with throwaway_session_factory() as s:
         await ingest_event_idempotent(
             s,
