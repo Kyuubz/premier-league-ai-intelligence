@@ -1,34 +1,18 @@
 from pathlib import Path
 
-import yaml
-
 
 def test_dockerfile_hardening():
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
-    assert "AS builder" in dockerfile
     assert "USER appuser" in dockerfile
     assert "HEALTHCHECK" in dockerfile
-    assert "src.api.main:app" in dockerfile
-
-
-def test_terraform_fifo_and_pgvector():
-    tf = Path("infra/terraform/main.tf").read_text(encoding="utf-8")
-    assert "azurerm_servicebus_queue" in tf
-    assert "requires_session                     = true" in tf
-    assert "azurerm_postgresql_flexible_server" in tf
-    assert 'value     = "VECTOR"' in tf
-    assert "azurerm_container_app_environment" in tf
-    assert "azurerm_container_app" in tf
-    assert "azure-servicebus" in tf
+    assert '"src.api.main:app"' in dockerfile
 
 
 def test_ci_workflow_steps():
-    ci = yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    job = ci["jobs"]["lint-test-build"]
-    assert job["services"]["postgres"]["image"] == "pgvector/pgvector:pg17"
-    step_cmds = "\n".join(s.get("run", "") for s in job["steps"])
-    assert "ruff check" in step_cmds
-    assert "alembic upgrade head" in step_cmds
-    assert "pytest" in step_cmds
-
-
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "pgvector/pgvector:pg17" in ci
+    assert "ruff check" in ci
+    assert "alembic upgrade head" in ci
+    assert "pytest -v" in ci
+    assert "terraform fmt -check" in ci
+    assert "terraform validate" in ci

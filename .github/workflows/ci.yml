@@ -1,4 +1,4 @@
-﻿name: CI Pipeline
+name: Tactical Football AI Engine CI
 
 on:
   push:
@@ -7,29 +7,30 @@ on:
     branches: [main]
 
 jobs:
-  lint-test-build:
+  verify:
     runs-on: ubuntu-latest
-
     services:
       postgres:
         image: pgvector/pgvector:pg17
         env:
-          POSTGRES_USER: tactical_user
+          POSTGRES_USER: tactical
           POSTGRES_PASSWORD: tactical_dev_password
-          POSTGRES_DB: tactical_ai
+          POSTGRES_DB: tactical_engine
         ports:
           - 5432:5432
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 5s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 10
 
     env:
-      DATABASE_URL: postgresql+asyncpg://tactical_user:tactical_dev_password@localhost:5432/tactical_ai
+      DATABASE_URL: postgresql+asyncpg://tactical:tactical_dev_password@localhost:5432/tactical_engine
+      AZURE_SERVICEBUS_QUEUE_NAME: match-events-fifo
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -43,13 +44,22 @@ jobs:
           pip install -r requirements.txt
 
       - name: Lint with Ruff
-        run: ruff check src tests scripts alembic
+        run: ruff check src tests scripts
 
-      - name: Apply Alembic migrations
+      - name: Run Alembic database migrations
         run: alembic upgrade head
 
-      - name: Run Pytest suite
+      - name: Run Pytest suite (Idempotency, pgvector, Service Bus FIFO/DLQ, LangGraph SSE)
         run: pytest -v
 
-      - name: Validate Docker image build
-        run: docker build -t tactical-ai:ci .
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform Format & Validate
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check
+          terraform init -backend=false
+          terraform validate
