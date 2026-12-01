@@ -6,7 +6,8 @@ import random
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
-from pydantic import BaseModel, Field
+
+from src.schemas.events import EventType, MatchEvent
 
 try:
     from scripts.unify_kloppy import standardize_coordinates
@@ -18,25 +19,6 @@ OUTPUT_DIR = os.path.join(BASE_DIR, "..", "data", "output")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 
-class SyntheticMatchEvent(BaseModel):
-    match_id: str = "SYNTH-HACK-001"
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())  # noqa: UP017
-    match_clock_sec: float = 0.0
-    time_delta_sec: float = 0.0
-    event_id: int
-    event_type: str
-    team_id: str
-    player_id: str
-    start_x: float
-    start_y: float
-    end_x: float | None = None
-    end_y: float | None = None
-    outcome: str | None = None
-    pressure_index: float
-    is_synthetic: bool = True
-
-
-# Weighted causal transitions
 WEIGHTED_TRANSITIONS: dict[str, dict[str, float]] = {
     "KICK_OFF": {"PASS": 0.92, "CARRY": 0.08},
     "PASS": {
@@ -59,7 +41,6 @@ WEIGHTED_TRANSITIONS: dict[str, dict[str, float]] = {
     "GOAL_KICK": {"PASS": 0.90, "CARRY": 0.10},
 }
 
-# Log-normal timing parameters
 EVENT_DELAY_PARAMS: dict[str, tuple[float, float]] = {
     "PASS": (2.2, 0.45),
     "CARRY": (1.8, 0.40),
@@ -168,6 +149,7 @@ def generate_synthetic_stream(
     if goalkeepers is None:
         goalkeepers = {team: roster[0] for team, roster in team_rosters.items() if roster}
 
+    home_team, away_team = teams[0], teams[1]
     outfield_rosters = {
         team: [p for p in roster if p != goalkeepers.get(team)] or roster
         for team, roster in team_rosters.items()
@@ -176,7 +158,7 @@ def generate_synthetic_stream(
     synth_match_id = f"SYNTH-{match_id}"
     current_state = "KICK_OFF"
     possession_idx = 0
-    pitch_x, pitch_y = 60.0, 40.0  # Kick-off at center spot
+    pitch_x, pitch_y = 60.0, 40.0
     sim_start = datetime.now(timezone.utc)  # noqa: UP017
     clock_sec = 0.0
     delta_sec = 0.0
@@ -184,43 +166,34 @@ def generate_synthetic_stream(
     last_shooter: str | None = None
     stream: list[dict] = []
     for i in range(1, num_events + 1):
-        team_id = teams[possession_idx]
-        roster = team_rosters.get(team_id) or ["Unknown Player"]
-        gk_id = goalkeepers.get(team_id)
-        outfield = outfield_rosters.get(team_id) or roster
+        team_name = teams[possession_idx]
+        roster = team_rosters.get(team_name) or ["Unknown Player"]
+        gk_id = goalkeepers.get(team_name)
+        outfield = outfield_rosters.get(team_name) or roster
 
         if current_state == "GOAL" and last_shooter:
-            player_id = last_shooter
+            player_name = last_shooter
         elif (
             current_state in {"SAVE", "GOAL_KICK"}
             or current_state in {"PASS", "FREE_KICK"}
             and pitch_x <= 18.0
             and random.random() < 0.35
         ):
-            player_id = gk_id or random.choice(roster)
+            player_name = gk_id or random.choice(roster)
         else:
-            player_id = random.choice(outfield)
+            player_name = random.choice(outfield)
 
         if current_state in {"SHOT", "PENALTY"}:
-            last_shooter = player_id
+            last_shooter = player_name
         else:
             last_shooter = None
 
-        event = SyntheticMatchEvent(
-            match_id=synth_match_id,
-            timestamp=(sim_start + timedelta(seconds=clock_sec)).isoformat(),
-            match_clock_sec=round(clock_sec, 2),
-            time_delta_sec=delta_sec,
-            event_id=i,
-            event_type=current_state,
-            team_id=team_id,
-            player_id=player_id,
-            start_x=round(pitch_x, 1),
-            start_y=round(pitch_y, 1),
-            pressure_index=round(random.uniform(0, 100), 2),
-        )
+        start_x = round(pitch_x, 1)
+        start_y = round(pitch_y, 1)
+        end_x: float | None = None
+        end_y: float | None = None
+        outcome: str | None = None
 
-        # 1. Determine end coordinates & outcome for the next state
         if current_state in {"PASS", "CARRY", "FREE_KICK", "THROW_IN", "CORNER", "GOAL_KICK"}:
             dx = (
                 random.uniform(5.0, 28.0)
@@ -228,16 +201,16 @@ def generate_synthetic_stream(
                 else random.uniform(-12.0, 24.0)
             )
             dy = random.uniform(-16.0, 16.0)
-            event.end_x = max(0.0, min(120.0, round(pitch_x + dx, 1)))
-            event.end_y = max(0.0, min(80.0, round(pitch_y + dy, 1)))
-            pitch_x, pitch_y = event.end_x, event.end_y
+            end_x = max(0.0, min(120.0, round(pitch_x + dx, 1)))
+            end_y = max(0.0, min(80.0, round(pitch_y + dy, 1)))
+            pitch_x, pitch_y = end_x, end_y
 
             if current_state == "PASS":
-                event.outcome = random.choices(
+                outcome = random.choices(
                     ["Successful", "Incomplete", "Intercepted"],
                     weights=[0.80, 0.12, 0.08],
                 )[0]
-                if event.outcome == "Intercepted":
+                if outcome == "Intercepted":
                     possession_idx = 1 - possession_idx
                     pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
             next_state = _choose_weighted_next(current_state, pitch_x)
@@ -249,38 +222,37 @@ def generate_synthetic_stream(
             next_state = _choose_weighted_next("DUEL", pitch_x)
 
         elif current_state == "SHOT":
-            event.end_x = 120.0
-            event.end_y = round(random.uniform(34.0, 46.0), 1)
-            event.outcome = random.choices(
+            end_x = 120.0
+            end_y = round(random.uniform(34.0, 46.0), 1)
+            outcome = random.choices(
                 ["Goal", "Saved", "Off Target"],
                 weights=[0.11, 0.54, 0.35],
             )[0]
-            if event.outcome == "Goal":
+            if outcome == "Goal":
                 next_state = "GOAL"
-                pitch_x, pitch_y = event.end_x, event.end_y
-            elif event.outcome == "Saved":
+                pitch_x, pitch_y = end_x, end_y
+            elif outcome == "Saved":
                 next_state = "SAVE"
                 possession_idx = 1 - possession_idx
-                pitch_x, pitch_y = 6.0, round(80.0 - event.end_y, 1)
+                pitch_x, pitch_y = 6.0, round(80.0 - end_y, 1)
             else:
                 next_state = "GOAL_KICK"
                 possession_idx = 1 - possession_idx
                 pitch_x, pitch_y = 6.0, 40.0
 
         elif current_state == "PENALTY":
-            event.end_x = 120.0
-            event.end_y = round(random.uniform(36.0, 44.0), 1)
-            event.outcome = random.choices(["Goal", "Saved"], weights=[0.76, 0.24])[0]
-            if event.outcome == "Goal":
+            end_x = 120.0
+            end_y = round(random.uniform(36.0, 44.0), 1)
+            outcome = random.choices(["Goal", "Saved"], weights=[0.76, 0.24])[0]
+            if outcome == "Goal":
                 next_state = "GOAL"
-                pitch_x, pitch_y = event.end_x, event.end_y
+                pitch_x, pitch_y = end_x, end_y
             else:
                 next_state = "SAVE"
                 possession_idx = 1 - possession_idx
-                pitch_x, pitch_y = 6.0, round(80.0 - event.end_y, 1)
+                pitch_x, pitch_y = 6.0, round(80.0 - end_y, 1)
 
         elif current_state == "FOUL":
-            # Give the ball to the fouled team; if inside their box (x <= 18), award a penalty
             fouled_in_own_box = pitch_x <= 18.0 and 18.0 <= pitch_y <= 62.0
             possession_idx = 1 - possession_idx
             if fouled_in_own_box:
@@ -291,13 +263,11 @@ def generate_synthetic_stream(
                 pitch_x, pitch_y = _flip_pitch_coords(pitch_x, pitch_y)
 
         elif current_state == "GOAL":
-            # Conceding team kicks off
             next_state = "KICK_OFF"
             possession_idx = 1 - possession_idx
             pitch_x, pitch_y = 60.0, 40.0
 
         elif current_state == "OUT_OF_BOUNDS":
-            # if the ball goes out of bounds, it becomes a corner or goal kick; 
             if pitch_x >= 118.0:
                 next_state = random.choices(["CORNER", "GOAL_KICK"], weights=[0.45, 0.55])[0]
                 if next_state == "CORNER":
@@ -308,7 +278,6 @@ def generate_synthetic_stream(
             elif pitch_x <= 2.0:
                 next_state = random.choices(["CORNER", "GOAL_KICK"], weights=[0.45, 0.55])[0]
                 if next_state == "CORNER":
-                    possession_idx = 1 - possession_idx
                     pitch_x, pitch_y = 120.0, 80.0 if pitch_y < 40.0 else 0.0
                 else:
                     pitch_x, pitch_y = 6.0, 40.0
@@ -322,9 +291,27 @@ def generate_synthetic_stream(
         else:
             next_state = _choose_weighted_next(current_state, pitch_x)
 
-        stream.append(event.model_dump())
+        validated_event = MatchEvent(
+            event_id=str(i),
+            match_id=synth_match_id,
+            timestamp=(sim_start + timedelta(seconds=clock_sec)).isoformat(),
+            match_clock_sec=round(clock_sec, 2),
+            time_delta_sec=delta_sec,
+            event_type=EventType(current_state),
+            team_name=team_name,
+            player_name=player_name,
+            start_x=start_x,
+            start_y=start_y,
+            end_x=end_x,
+            end_y=end_y,
+            outcome=outcome,
+            pressure_index=round(random.uniform(0, 100), 2),
+            home_team=home_team,
+            away_team=away_team,
+            is_synthetic=True,
+        )
+        stream.append(validated_event.model_dump(mode="json"))
 
-        # Simulated match clock
         delta_sec = sample_time_delta(next_state)
         clock_sec += delta_sec
         current_state = next_state

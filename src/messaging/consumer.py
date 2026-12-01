@@ -1,15 +1,14 @@
-﻿import json
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.db.repository import ingest_event_idempotent
+from src.schemas.events import MatchEvent
 
 logger = logging.getLogger(__name__)
-
-REQUIRED_EVENT_FIELDS = {"event_id", "match_id", "event_type", "team_name"}
 
 
 class BrokerMessage:
@@ -54,32 +53,20 @@ class MatchSessionWorker:
         self.home_team = home_team
         self.away_team = away_team
 
-    def _parse_and_validate(self, raw_body: str) -> dict[str, Any]:
-        try:
-            payload = json.loads(raw_body)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Malformed JSON payload: {exc}") from exc
-
-        if not isinstance(payload, dict):
-            raise TypeError("Event payload must be a JSON object")
-
-        missing = REQUIRED_EVENT_FIELDS - payload.keys()
-        if missing:
-            raise ValueError(f"Missing required event fields: {sorted(missing)}")
-
-        return payload
+    def _parse_and_validate(self, raw_body: str) -> MatchEvent:
+        return MatchEvent.model_validate_json(raw_body)
 
     async def process_message(
         self, receiver: SessionReceiverProtocol | Any, message: BrokerMessage
     ) -> str:
         """Returns 'completed', 'dead_lettered', or 'abandoned'."""
         try:
-            payload = self._parse_and_validate(message.body)
-            if str(payload["match_id"]) != message.session_id:
+            event = self._parse_and_validate(message.body)
+            if event.match_id != message.session_id:
                 raise ValueError(
-                    f"Session mismatch: session_id={message.session_id} != match_id={payload['match_id']}"
+                    f"Session mismatch: session_id={message.session_id} != match_id={event.match_id}"
                 )
-        except (TypeError, ValueError) as exc:
+        except (ValidationError, TypeError, ValueError) as exc:
             logger.warning("Dead-lettering poison-pill message %s: %s", message.message_id, exc)
             await receiver.dead_letter_message(
                 message,
@@ -88,13 +75,14 @@ class MatchSessionWorker:
             )
             return "dead_lettered"
 
+        payload = event.model_dump(mode="json")
         try:
             async with self.session_factory() as db_session:
                 await ingest_event_idempotent(
                     db_session,
                     payload,
-                    home_team=str(payload.get("home_team", self.home_team)),
-                    away_team=str(payload.get("away_team", self.away_team)),
+                    home_team=event.home_team or self.home_team,
+                    away_team=event.away_team or self.away_team,
                 )
             await receiver.complete_message(message)
             return "completed"
