@@ -44,7 +44,7 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint with Ruff
-        run: ruff check src tests scripts
+        run: ruff check src tests scripts evals
 
       - name: Run Alembic database migrations
         run: alembic upgrade head
@@ -52,7 +52,7 @@ jobs:
       - name: Run Pytest suite (Idempotency, pgvector, Service Bus FIFO/DLQ, LangGraph SSE)
         run: pytest -v
       - name: Run tactical eval suite
-        run: python -m evals.run_eval --strict
+        run: python -m evals.run_eval --mode deterministic --strict
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3

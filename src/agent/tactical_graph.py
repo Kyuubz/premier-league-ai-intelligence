@@ -10,6 +10,8 @@ from src.agent.llm_seam import DeterministicLLM, TacticalLLM
 from src.db.models import MatchEventRecord, MatchStateSnapshot
 from src.db.repository import find_similar_tactical_moments
 
+PROMPT_VERSION = "v2.1-grounded"
+
 ATTACKER_SYSTEM_PROMPT = (
     "You are an elite Attacking Tactical Analyst (Pep Guardiola / Jürgen Klopp school). "
     "Analyze progressive entries, xG threat creation, half-space overloads, and counter-pressing triggers "
