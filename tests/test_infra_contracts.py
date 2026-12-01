@@ -1,9 +1,9 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 import yaml
 
 
-def test_dockerfile_hardening_and_healthcheck():
+def test_dockerfile_hardening():
     dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
     assert "AS builder" in dockerfile
     assert "USER appuser" in dockerfile
@@ -11,7 +11,7 @@ def test_dockerfile_hardening_and_healthcheck():
     assert "src.api.main:app" in dockerfile
 
 
-def test_terraform_provisions_fifo_sessions_and_pgvector():
+def test_terraform_fifo_and_pgvector():
     tf = Path("infra/terraform/main.tf").read_text(encoding="utf-8")
     assert "azurerm_servicebus_queue" in tf
     assert "requires_session                     = true" in tf
@@ -22,7 +22,7 @@ def test_terraform_provisions_fifo_sessions_and_pgvector():
     assert "azure-servicebus" in tf
 
 
-def test_github_actions_ci_runs_pgvector_ruff_alembic_and_pytest():
+def test_ci_workflow_steps():
     ci = yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))
     job = ci["jobs"]["lint-test-build"]
     assert job["services"]["postgres"]["image"] == "pgvector/pgvector:pg17"

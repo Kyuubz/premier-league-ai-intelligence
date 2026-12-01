@@ -7,7 +7,7 @@ from src.schemas.events import MatchEvent
 
 
 @pytest.mark.asyncio
-async def test_stream_servicebus_local_mode_persists_match_state(throwaway_session_factory, monkeypatch):
+async def test_stream_local_mode(throwaway_session_factory, monkeypatch):
     sample_events = [
         {
             "event_id": "1",
@@ -58,7 +58,7 @@ async def test_stream_servicebus_local_mode_persists_match_state(throwaway_sessi
 
 
 @pytest.mark.asyncio
-async def test_stream_servicebus_azure_mode_publishes_validated_session_messages(monkeypatch):
+async def test_stream_azure_mode(monkeypatch):
     published: list[tuple[str, str, str]] = []
 
     async def fake_publish(event_json: str, match_id: str, event_id: str) -> None:
