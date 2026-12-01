@@ -152,7 +152,7 @@ async def test_dlq_replay(throwaway_session_factory):
 
 
 @pytest.mark.asyncio
-async def test_abandon_halts_batch(throwaway_session_factory):
+async def test_fifo_halt(throwaway_session_factory):
     match_id = "test_sb_abandon_fifo"
     broker = InMemorySessionBroker()
 

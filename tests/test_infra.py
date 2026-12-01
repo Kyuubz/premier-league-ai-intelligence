@@ -8,7 +8,7 @@ def test_dockerfile():
     assert '"src.api.main:app"' in dockerfile
 
 
-def test_ci_workflow():
+def test_ci():
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "pgvector/pgvector:pg17" in ci
     assert "ruff check" in ci

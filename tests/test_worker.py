@@ -76,7 +76,7 @@ class _FakeServiceBusClient:
         return self.receiver
 
 
-def test_json_logs():
+def test_logs():
     formatter = StructuredJsonFormatter()
     record = logging.LogRecord(
         name="tactical.worker",
@@ -96,7 +96,7 @@ def test_json_logs():
 
 
 @pytest.mark.asyncio
-async def test_loop_shutdown(throwaway_session_factory):
+async def test_shutdown(throwaway_session_factory):
     stop_event = asyncio.Event()
     renewer = _FakeLockRenewer()
     raw_msg = _FakeRawServiceBusMessage(
@@ -139,3 +139,111 @@ async def test_loop_shutdown(throwaway_session_factory):
         ).scalar_one()
     assert snap.home_score == 1
     assert snap.away_score == 0
+
+class _StubFoundryLLM:
+    @property
+    def model_name(self) -> str:
+        return "foundry:text-embedding-3-small"
+
+    async def embed(self, text: str) -> list[float]:
+        return [0.2] * 1536
+
+    async def synthesize(
+        self,
+        *,
+        question: str,
+        exact_facts: dict,
+        similar_moments: list[dict],
+        attacker_notes: str,
+        defender_notes: str,
+    ):
+        from src.agent.llm_seam import TacticalBriefing
+
+        return TacticalBriefing(
+            headline=exact_facts["scoreline"],
+            attacker_thesis="Overload created space.",
+            defender_thesis="Line dropped too deep.",
+            verdict_text=(
+                f"{exact_facts['scoreline']} with {exact_facts['home_team']} at "
+                f"{exact_facts['home_possession_pct']:.1f}% possession."
+            ),
+            source_mode="foundry_hybrid",
+        )
+
+
+@pytest.mark.asyncio
+async def test_goal_trigger(throwaway_session_factory):
+    import json
+
+    from sqlalchemy import select
+
+    from src.db.models import TacticalSummaryRecord
+    from src.messaging.consumer import BrokerMessage, MatchSessionWorker
+    from tests.test_fifo import InMemorySessionBroker
+
+    match_id = "test_worker_goal_trigger"
+    broker = InMemorySessionBroker()
+    worker = MatchSessionWorker(
+        throwaway_session_factory,
+        home_team="Arsenal",
+        away_team="Chelsea",
+        llm=_StubFoundryLLM(),
+    )
+
+    # Routine PASS must not trigger summary generation
+    broker.send(
+        BrokerMessage(
+            message_id="m1",
+            session_id=match_id,
+            body=json.dumps(
+                {
+                    "event_id": "evt_pass_1",
+                    "match_id": match_id,
+                    "event_type": "PASS",
+                    "team_name": "Arsenal",
+                    "player_name": "Martin Odegaard",
+                    "match_clock_sec": 12.0,
+                    "start_x": 50.0,
+                    "start_y": 40.0,
+                }
+            ),
+        )
+    )
+    await worker.drain_session(broker, batch_size=5, wait_time=0.1)
+    await worker.drain_summary_tasks()
+
+    async with throwaway_session_factory() as s:
+        rows = (
+            await s.execute(select(TacticalSummaryRecord).where(TacticalSummaryRecord.match_id == match_id))
+        ).scalars().all()
+        assert len(rows) == 0
+
+    # High-impact GOAL must trigger fresh-session summary generation
+    broker.send(
+        BrokerMessage(
+            message_id="m2",
+            session_id=match_id,
+            body=json.dumps(
+                {
+                    "event_id": "evt_goal_1",
+                    "match_id": match_id,
+                    "event_type": "GOAL",
+                    "team_name": "Arsenal",
+                    "player_name": "Bukayo Saka",
+                    "match_clock_sec": 24.0,
+                    "start_x": 112.0,
+                    "start_y": 38.0,
+                }
+            ),
+        )
+    )
+    await worker.drain_session(broker, batch_size=5, wait_time=0.1)
+    await worker.drain_summary_tasks()
+
+    async with throwaway_session_factory() as s:
+        rows = (
+            await s.execute(select(TacticalSummaryRecord).where(TacticalSummaryRecord.match_id == match_id))
+        ).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].trigger_event_type == "GOAL"
+        assert rows[0].embedding_model == "foundry:text-embedding-3-small"
