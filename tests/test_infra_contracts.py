@@ -31,3 +31,4 @@ def test_github_actions_ci_runs_pgvector_ruff_alembic_and_pytest():
     assert "alembic upgrade head" in step_cmds
     assert "pytest" in step_cmds
 
+
