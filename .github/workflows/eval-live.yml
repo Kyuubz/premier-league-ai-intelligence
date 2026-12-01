@@ -1,0 +1,65 @@
+name: Live Foundry Tactical Evaluation
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  live-eval:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: tactical
+          POSTGRES_PASSWORD: tactical_dev_password
+          POSTGRES_DB: tactical_engine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://tactical:tactical_dev_password@localhost:5432/tactical_engine
+      FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
+      FOUNDRY_CHAT_DEPLOYMENT: ${{ vars.FOUNDRY_CHAT_DEPLOYMENT }}
+      FOUNDRY_EMBED_DEPLOYMENT: ${{ vars.FOUNDRY_EMBED_DEPLOYMENT }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login (OIDC Managed Identity)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run 40-scenario live Foundry evaluation
+        run: python -m evals.run_eval --mode live --output evals/results.json --strict
+
+      - name: Upload eval results artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: foundry-eval-results
+          path: evals/results.json

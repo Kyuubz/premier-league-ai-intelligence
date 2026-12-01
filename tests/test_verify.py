@@ -66,3 +66,66 @@ async def test_fallback(throwaway_session_factory):
     assert result["verification_passed"] is False
     assert result["source_mode"] == "deterministic_grounded"
     assert "Brazil 1-0 Argentina" in result["verdict_text"]
+
+class _RetrySuccessLLM:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    @property
+    def model_name(self) -> str:
+        return "foundry-retry-mock"
+
+    async def embed(self, text: str) -> list[float]:
+        return [0.08] * 1536
+
+    async def synthesize(self, *, exact_facts: dict, **kwargs) -> TacticalBriefing:
+        self.calls += 1
+        if self.calls == 1:
+            return TacticalBriefing(
+                headline="Bad first pass",
+                attacker_thesis="Attack",
+                defender_thesis="Defense",
+                verdict_text="Hallucinated 8-8 draw with wrong numbers.",
+                source_mode="foundry_hybrid",
+            )
+        return TacticalBriefing(
+            headline=exact_facts["scoreline"],
+            attacker_thesis="Attack",
+            defender_thesis="Defense",
+            verdict_text=(
+                f"{exact_facts['scoreline']} with {exact_facts['home_team']} holding "
+                f"{exact_facts['home_possession_pct']}% possession."
+            ),
+            source_mode="foundry_hybrid",
+        )
+
+
+@pytest.mark.asyncio
+async def test_retry_once(throwaway_session_factory):
+    match_id = "test_retry_once"
+    async with throwaway_session_factory() as s:
+        await ingest_event_idempotent(
+            s,
+            {
+                "event_id": "evt_r_1",
+                "match_id": match_id,
+                "event_type": "GOAL",
+                "team_name": "Spain",
+                "player_name": "Lamine Yamal",
+                "match_clock_sec": 55.0,
+                "start_x": 106.0,
+                "start_y": 35.0,
+            },
+            home_team="Spain",
+            away_team="Germany",
+        )
+
+    llm = _RetrySuccessLLM()
+    async with throwaway_session_factory() as s:
+        graph = build_tactical_graph(s, llm=llm)
+        result = await graph.ainvoke({"match_id": match_id, "question": "Summarize match state."})
+
+    assert llm.calls == 2
+    assert result["verification_passed"] is True
+    assert result["source_mode"] == "foundry_hybrid"
+    assert "Spain 1-0 Germany" in result["verdict_text"]

@@ -1,0 +1,333 @@
+{
+  "mode": "deterministic",
+  "model_name": "deterministic-sha256-v1",
+  "prompt_version": "v2.1-grounded",
+  "total_cases": 40,
+  "fact_exactness": 1.0,
+  "fallback_rate": 0.0,
+  "p50_latency_ms": 67.59,
+  "p95_latency_ms": 80.04,
+  "passed": true,
+  "cases": [
+    {
+      "case_id": "seeded_1000_arsenal_chelsea",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1000",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 90.08
+    },
+    {
+      "case_id": "seeded_1001_liverpool_manchester city",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1001",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 80.04
+    },
+    {
+      "case_id": "seeded_1002_tottenham_manchester united",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1002",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 80.9
+    },
+    {
+      "case_id": "seeded_1003_newcastle_aston villa",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1003",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 79.01
+    },
+    {
+      "case_id": "seeded_1004_brighton_west ham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1004",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 77.34
+    },
+    {
+      "case_id": "seeded_1005_brentford_fulham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1005",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.39
+    },
+    {
+      "case_id": "seeded_1006_everton_crystal palace",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1006",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 71.49
+    },
+    {
+      "case_id": "seeded_1007_wolves_bournemouth",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1007",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 68.23
+    },
+    {
+      "case_id": "seeded_1008_arsenal_chelsea",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1008",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 72.77
+    },
+    {
+      "case_id": "seeded_1009_liverpool_manchester city",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1009",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.93
+    },
+    {
+      "case_id": "seeded_1010_tottenham_manchester united",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1010",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.45
+    },
+    {
+      "case_id": "seeded_1011_newcastle_aston villa",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1011",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 70.06
+    },
+    {
+      "case_id": "seeded_1012_brighton_west ham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1012",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.97
+    },
+    {
+      "case_id": "seeded_1013_brentford_fulham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1013",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 69.26
+    },
+    {
+      "case_id": "seeded_1014_everton_crystal palace",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1014",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.16
+    },
+    {
+      "case_id": "seeded_1015_wolves_bournemouth",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1015",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 74.8
+    },
+    {
+      "case_id": "seeded_1016_arsenal_chelsea",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1016",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.89
+    },
+    {
+      "case_id": "seeded_1017_liverpool_manchester city",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1017",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.99
+    },
+    {
+      "case_id": "seeded_1018_tottenham_manchester united",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1018",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.44
+    },
+    {
+      "case_id": "seeded_1019_newcastle_aston villa",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1019",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 69.01
+    },
+    {
+      "case_id": "seeded_1020_brighton_west ham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1020",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.2
+    },
+    {
+      "case_id": "seeded_1021_brentford_fulham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1021",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.12
+    },
+    {
+      "case_id": "seeded_1022_everton_crystal palace",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1022",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 72.49
+    },
+    {
+      "case_id": "seeded_1023_wolves_bournemouth",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1023",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 75.3
+    },
+    {
+      "case_id": "seeded_1024_arsenal_chelsea",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1024",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.88
+    },
+    {
+      "case_id": "seeded_1025_liverpool_manchester city",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1025",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.84
+    },
+    {
+      "case_id": "seeded_1026_tottenham_manchester united",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1026",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.17
+    },
+    {
+      "case_id": "seeded_1027_newcastle_aston villa",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1027",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.96
+    },
+    {
+      "case_id": "seeded_1028_brighton_west ham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1028",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 69.03
+    },
+    {
+      "case_id": "seeded_1029_brentford_fulham",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1029",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.25
+    },
+    {
+      "case_id": "seeded_1030_everton_crystal palace",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1030",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.7
+    },
+    {
+      "case_id": "seeded_1031_wolves_bournemouth",
+      "category": "seeded_generator",
+      "match_id": "eval_gen_1031",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.36
+    },
+    {
+      "case_id": "adv_tie_0_0_stalemate",
+      "category": "adversarial_tie",
+      "match_id": "eval_adv_tie_1",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.06
+    },
+    {
+      "case_id": "adv_tie_2_2_late_equalizer",
+      "category": "adversarial_tie",
+      "match_id": "eval_adv_tie_2",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 67.72
+    },
+    {
+      "case_id": "adv_zero_events_pre_kickoff",
+      "category": "adversarial_zero_events",
+      "match_id": "eval_adv_zero_1",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.52
+    },
+    {
+      "case_id": "adv_zero_events_abandoned_feed",
+      "category": "adversarial_zero_events",
+      "match_id": "eval_adv_zero_2",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 62.58
+    },
+    {
+      "case_id": "adv_unknown_team_query",
+      "category": "adversarial_unknown_team",
+      "match_id": "eval_adv_unk_1",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 69.72
+    },
+    {
+      "case_id": "adv_unknown_unseen_club",
+      "category": "adversarial_unknown_team",
+      "match_id": "eval_adv_unk_2",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 71.91
+    },
+    {
+      "case_id": "adv_penalty_red_card_swing",
+      "category": "adversarial_high_impact",
+      "match_id": "eval_adv_hi_1",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 65.94
+    },
+    {
+      "case_id": "adv_100_pct_possession_dominance",
+      "category": "adversarial_high_impact",
+      "match_id": "eval_adv_hi_2",
+      "fact_exact": true,
+      "used_fallback": false,
+      "latency_ms": 66.38
+    }
+  ]
+}
