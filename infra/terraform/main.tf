@@ -91,8 +91,9 @@ resource "azurerm_container_app_environment" "cae" {
 }
 
 locals {
-  database_url = "postgresql+asyncpg://${var.postgres_admin_login}:${var.postgres_admin_password}@${azurerm_postgresql_flexible_server.pg.fqdn}:5432/tactical_engine?ssl=require"
-  app_image    = "${azurerm_container_registry.acr.login_server}/tactical-engine:${var.image_tag}"
+  database_url             = "postgresql+asyncpg://${var.postgres_admin_login}:${var.postgres_admin_password}@${azurerm_postgresql_flexible_server.pg.fqdn}:5432/tactical_engine?ssl=require"
+  app_image                = "${azurerm_container_registry.acr.login_server}/tactical-engine:${var.image_tag}"
+  foundry_project_endpoint = "https://${azurerm_cognitive_account.foundry.custom_subdomain_name}.services.ai.azure.com/api/projects/${azurerm_cognitive_account_project.project.name}"
 }
 
 resource "azurerm_container_app_job" "alembic_migrate" {
@@ -254,6 +255,22 @@ resource "azurerm_container_app" "worker" {
       memory  = "1Gi"
       command = ["python", "-m", "src.messaging.servicebus_adapter"]
 
+
+      env {
+        name  = "FOUNDRY_PROJECT_ENDPOINT"
+        value = local.foundry_project_endpoint
+      }
+
+      env {
+        name  = "FOUNDRY_CHAT_DEPLOYMENT"
+        value = azurerm_cognitive_deployment.chat.name
+      }
+
+      env {
+        name  = "FOUNDRY_EMBED_DEPLOYMENT"
+        value = azurerm_cognitive_deployment.embed.name
+      }
+
       env {
         name        = "DATABASE_URL"
         secret_name = "database-url"
@@ -267,6 +284,20 @@ resource "azurerm_container_app" "worker" {
       env {
         name  = "AZURE_SERVICEBUS_QUEUE_NAME"
         value = azurerm_servicebus_queue.match_events_fifo.name
+      }
+      env {
+        name  = "FOUNDRY_PROJECT_ENDPOINT"
+        value = local.foundry_project_endpoint
+      }
+
+      env {
+        name  = "FOUNDRY_CHAT_DEPLOYMENT"
+        value = azurerm_cognitive_deployment.chat.name
+      }
+
+      env {
+        name  = "FOUNDRY_EMBED_DEPLOYMENT"
+        value = azurerm_cognitive_deployment.embed.name
       }
     }
   }

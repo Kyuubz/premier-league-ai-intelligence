@@ -40,3 +40,45 @@ variable "openai_api_key" {
   default     = ""
   sensitive   = true
 }
+
+variable "foundry_project_name" {
+  description = "Azure AI Foundry project name"
+  type        = string
+  default     = "proj-tactical-engine"
+}
+
+variable "foundry_chat_deployment_name" {
+  description = "Deployment name for the Foundry chat model"
+  type        = string
+  default     = "gpt-4o-mini"
+}
+
+variable "foundry_chat_model_name" {
+  description = "Model name for the Foundry chat deployment"
+  type        = string
+  default     = "gpt-4o-mini"
+}
+
+variable "foundry_chat_model_version" {
+  description = "Model version for the Foundry chat deployment"
+  type        = string
+  default     = "2024-07-18"
+}
+
+variable "foundry_embed_deployment_name" {
+  description = "Deployment name for the Foundry embedding model"
+  type        = string
+  default     = "text-embedding-3-small"
+}
+
+variable "foundry_embed_model_name" {
+  description = "Model name for the Foundry embedding deployment"
+  type        = string
+  default     = "text-embedding-3-small"
+}
+
+variable "foundry_embed_model_version" {
+  description = "Model version for the Foundry embedding deployment"
+  type        = string
+  default     = "1"
+}
