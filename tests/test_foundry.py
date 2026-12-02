@@ -19,7 +19,12 @@ from src.db.repository import (
 
 def test_factory(monkeypatch):
     monkeypatch.delenv("FOUNDRY_PROJECT_ENDPOINT", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert isinstance(get_tactical_llm(), DeterministicLLM)
+
+    from src.agent.foundry_client import OpenAITacticalClient
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
+    assert isinstance(get_tactical_llm(), OpenAITacticalClient)
 
     monkeypatch.setenv("FOUNDRY_PROJECT_ENDPOINT", "https://demo.services.ai.azure.com/api/projects/p1")
     monkeypatch.setenv("FOUNDRY_CHAT_DEPLOYMENT", "gpt-4.1-mini")
