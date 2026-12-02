@@ -13,3 +13,7 @@ env/
 # Environment configurations
 .env
 evals/report.json
+
+.terraform/
+*.tfstate*
+.terraform.lock.hcl

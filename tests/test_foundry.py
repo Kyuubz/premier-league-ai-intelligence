@@ -168,3 +168,12 @@ async def test_isolation(throwaway_session_factory):
             await s.execute(select(TacticalSummaryRecord).where(TacticalSummaryRecord.match_id == match_id))
         ).scalars().all()
         assert len(all_rows) == 2
+
+
+def test_spike_v1_url_derivation():
+    from scripts.spike_foundry import derive_openai_v1_base_url
+
+    url = derive_openai_v1_base_url(
+        "https://ai-tactical-football-ai.services.ai.azure.com/api/projects/proj-tactical-engine"
+    )
+    assert url == "https://ai-tactical-football-ai.openai.azure.com/openai/v1/"
