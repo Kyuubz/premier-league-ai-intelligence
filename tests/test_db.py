@@ -84,3 +84,39 @@ async def test_vector_search(throwaway_session_factory):
         matches = await find_similar_tactical_moments(s, vec_a, limit=1, match_id=test_match_id)
     assert len(matches) == 1
     assert matches[0].trigger_event_id == "evt_goal_001"
+
+@pytest.mark.asyncio
+async def test_stats_counters(throwaway_session_factory):
+    match_id = "test_stats_counters_match"
+    events = [
+        {"event_id": "s1", "match_id": match_id, "event_type": "PASS", "team_name": "Arsenal", "player_name": "Rice"},
+        {"event_id": "s2", "match_id": match_id, "event_type": "SHOT", "team_name": "Arsenal", "player_name": "Saka", "outcome": "Saved"},
+        {"event_id": "s3", "match_id": match_id, "event_type": "SHOT", "team_name": "Arsenal", "player_name": "Havertz", "outcome": "Off Target"},
+        {"event_id": "s4", "match_id": match_id, "event_type": "CORNER", "team_name": "Arsenal", "player_name": "Odegaard"},
+        {"event_id": "s5", "match_id": match_id, "event_type": "FOUL", "team_name": "Chelsea", "player_name": "Caicedo"},
+    ]
+    async with throwaway_session_factory() as s:
+        for ev in events:
+            assert await ingest_event_idempotent(s, ev, "Arsenal", "Chelsea") is True
+
+    async with throwaway_session_factory() as s:
+        snap = (
+            await s.execute(select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id))
+        ).scalar_one()
+
+    assert snap.stats_json["Arsenal"] == {
+        "possession_events": 4,
+        "passes": 1,
+        "shots": 2,
+        "shots_on_target": 1,
+        "corners": 1,
+        "fouls": 0,
+    }
+    assert snap.stats_json["Chelsea"] == {
+        "possession_events": 1,
+        "passes": 0,
+        "shots": 0,
+        "shots_on_target": 0,
+        "corners": 0,
+        "fouls": 1,
+    }
