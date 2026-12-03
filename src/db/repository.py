@@ -16,6 +16,40 @@ def compute_payload_sha256(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _empty_team_stats() -> dict[str, int]:
+    return {
+        "possession_events": 0,
+        "passes": 0,
+        "shots": 0,
+        "shots_on_target": 0,
+        "corners": 0,
+        "fouls": 0,
+    }
+
+
+def _apply_event_to_team_stats(
+    team_stats: dict[str, int],
+    event_type: str,
+    outcome: str | None = None,
+) -> dict[str, int]:
+    updated = {**_empty_team_stats(), **team_stats}
+    updated["possession_events"] += 1
+    normalized_outcome = (outcome or "").strip().lower()
+
+    if event_type == "PASS":
+        updated["passes"] += 1
+    elif event_type in {"SHOT", "PENALTY"}:
+        updated["shots"] += 1
+        if normalized_outcome in {"goal", "saved", "on target"}:
+            updated["shots_on_target"] += 1
+    elif event_type == "CORNER":
+        updated["corners"] += 1
+    elif event_type == "FOUL":
+        updated["fouls"] += 1
+
+    return updated
+
+
 async def ingest_event_idempotent(
     session: AsyncSession,
     event_payload: dict[str, Any],
@@ -31,6 +65,7 @@ async def ingest_event_idempotent(
     match_id = str(event_payload["match_id"])
     event_type = str(event_payload["event_type"]).upper()
     team_name = str(event_payload["team_name"])
+    outcome = event_payload.get("outcome")
 
     async with session.begin():
         stmt = (
@@ -48,7 +83,7 @@ async def ingest_event_idempotent(
                 end_x=event_payload.get("end_x"),
                 end_y=event_payload.get("end_y"),
                 pressure_index=float(event_payload.get("pressure_index", 0.0)),
-                outcome=event_payload.get("outcome"),
+                outcome=outcome,
                 raw_payload=event_payload,
             )
             .on_conflict_do_nothing(index_elements=["match_id", "event_id"])
@@ -68,7 +103,10 @@ async def ingest_event_idempotent(
                 home_score=0,
                 away_score=0,
                 event_count=0,
-                stats_json={"possession_events": {home_team: 0, away_team: 0}},
+                stats_json={
+                    home_team: _empty_team_stats(),
+                    away_team: _empty_team_stats(),
+                },
             )
             .on_conflict_do_nothing(index_elements=["match_id"])
         )
@@ -89,9 +127,12 @@ async def ingest_event_idempotent(
                 snapshot.away_score += 1
 
         stats = dict(snapshot.stats_json or {})
-        poss = dict(stats.get("possession_events", {home_team: 0, away_team: 0}))
-        poss[team_name] = poss.get(team_name, 0) + 1
-        stats["possession_events"] = poss
+        stats.pop("possession_events", None)
+        stats.setdefault(snapshot.home_team, _empty_team_stats())
+        stats.setdefault(snapshot.away_team, _empty_team_stats())
+        current_team = stats.get(team_name)
+        base_team = current_team if isinstance(current_team, dict) else _empty_team_stats()
+        stats[team_name] = _apply_event_to_team_stats(base_team, event_type, outcome)
         snapshot.stats_json = stats
 
     return True
