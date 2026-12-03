@@ -20,7 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from scripts.generator import generate_synthetic_stream
 from src.agent.foundry_client import get_tactical_llm
 from src.agent.llm_seam import DeterministicLLM, TacticalLLM
-from src.agent.tactical_graph import PROMPT_VERSION, build_tactical_graph
+from src.agent.tactical_graph import (
+    PROMPT_VERSION,
+    _verify_claims_against_facts,
+    build_tactical_graph,
+)
 from src.db.models import Base
 from src.db.repository import ingest_event_idempotent, save_tactical_summary
 from src.db.session import DATABASE_URL as DEFAULT_DB_URL
@@ -50,6 +54,7 @@ class EvalCaseResult:
     case_id: str
     category: str
     match_id: str
+    source_mode: str
     fact_exact: bool
     used_fallback: bool
     latency_ms: float
@@ -62,6 +67,7 @@ class EvalResults:
     prompt_version: str
     total_cases: int
     fact_exactness: float
+    real_llm_rate: float
     fallback_rate: float
     p50_latency_ms: float
     p95_latency_ms: float
@@ -393,11 +399,9 @@ async def run_evaluation(
 
         facts = state["exact_facts"]
         verdict = state.get("verdict_text", "")
-        fact_exact = (
-            facts["scoreline"] in verdict
-            and facts["home_team"] in verdict
-            and facts["away_team"] in verdict
-            and str(facts["home_possession_pct"]) in verdict
+        source_mode = str(state.get("source_mode", "deterministic_grounded"))
+        fact_exact = _verify_claims_against_facts(
+            verdict, facts, retrieved_count=len(state.get('similar_moments', []))
         )
         used_fallback = not bool(state.get("verification_passed", False))
 
@@ -406,6 +410,7 @@ async def run_evaluation(
                 case_id=item["case_id"],
                 category=item["category"],
                 match_id=match_id,
+                source_mode=source_mode,
                 fact_exact=fact_exact,
                 used_fallback=used_fallback,
                 latency_ms=round(latency_ms, 2),
@@ -414,6 +419,11 @@ async def run_evaluation(
 
     total = len(results)
     fact_exactness = sum(1 for r in results if r.fact_exact) / total if total else 0.0
+    real_llm_rate = (
+        sum(1 for r in results if r.source_mode != "deterministic_grounded") / total
+        if total
+        else 0.0
+    )
     fallback_rate = sum(1 for r in results if r.used_fallback) / total if total else 1.0
     latencies = sorted(r.latency_ms for r in results)
     p50_latency = statistics.median(latencies) if latencies else 0.0
@@ -421,7 +431,12 @@ async def run_evaluation(
     p95_latency = latencies[p95_idx] if latencies else 0.0
 
     max_fallback = 0.0 if mode == "deterministic" else 0.15
-    passed = fact_exactness == 1.0 and fallback_rate <= max_fallback
+    min_real_llm = 0.0 if mode == "deterministic" else 0.85
+    passed = (
+        fact_exactness == 1.0
+        and fallback_rate <= max_fallback
+        and real_llm_rate >= min_real_llm
+    )
 
     return EvalResults(
         mode=mode,
@@ -429,6 +444,7 @@ async def run_evaluation(
         prompt_version=PROMPT_VERSION,
         total_cases=total,
         fact_exactness=round(fact_exactness, 4),
+        real_llm_rate=round(real_llm_rate, 4),
         fallback_rate=round(fallback_rate, 4),
         p50_latency_ms=round(p50_latency, 2),
         p95_latency_ms=round(p95_latency, 2),
@@ -486,9 +502,9 @@ async def _async_main(db_url: str, output_path: Path, mode: str, strict: bool) -
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run 40-scenario tactical evaluation suite.")
     parser.add_argument("--db-url", default=DEFAULT_DB_URL)
-    parser.add_argument("--output", default="evals/results.json")
+    parser.add_argument("--output", default="evals/report.json")
     parser.add_argument("--mode", choices=["deterministic", "live"], default="deterministic")
-    parser.add_argument("--strict", action="store_true", default=True)
+    parser.add_argument("--strict", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
     sys.exit(asyncio.run(_async_main(args.db_url, Path(args.output), args.mode, args.strict)))
 

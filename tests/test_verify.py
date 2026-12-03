@@ -129,3 +129,34 @@ async def test_retry_once(throwaway_session_factory):
     assert result["verification_passed"] is True
     assert result["source_mode"] == "foundry_hybrid"
     assert "Spain 1-0 Germany" in result["verdict_text"]
+
+def test_verify_format_insensitive_and_rejects_ungrounded_numbers():
+    from src.agent.tactical_graph import _verify_claims_against_facts
+
+    facts = {
+        "home_team": "Arsenal",
+        "away_team": "Chelsea",
+        "scoreline": "Arsenal 2-1 Chelsea",
+        "home_score": 2,
+        "away_score": 1,
+        "home_possession_pct": 60.0,
+        "away_possession_pct": 40.0,
+        "verified_event_count": 12,
+        "final_third_entries": 4,
+    }
+
+    # Format variations: lowercase team names, en-dash/to scoreline, whole-number possession %
+    assert _verify_claims_against_facts(
+        "arsenal lead chelsea 2–1 with 60% possession across 12 tracked events.", facts
+    )
+    assert _verify_claims_against_facts(
+        "Arsenal 2 to 1 Chelsea; 60.0 % possession and 4 final-third entries.", facts
+    )
+
+    # Rejects numbers not present in exact_facts (e.g. fabricated 88th minute or 7 shots)
+    assert not _verify_claims_against_facts(
+        "Arsenal 2-1 Chelsea with 60% possession after 7 shots.", facts
+    )
+    assert not _verify_claims_against_facts(
+        "Arsenal 2-1 Chelsea with 60% possession in the 88th minute.", facts
+    )

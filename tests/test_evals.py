@@ -1,6 +1,7 @@
 import pytest
 
 from evals.run_eval import run_evaluation
+from src.agent.llm_seam import DeterministicLLM
 
 
 @pytest.mark.asyncio
@@ -30,3 +31,14 @@ def test_eval_seeding_honours_teams_and_scores():
             non_zero_scores += 1
 
     assert non_zero_scores >= 5
+
+
+@pytest.mark.asyncio
+async def test_eval_live_gate_requires_real_llm(throwaway_session_factory):
+    # Running mode="live" with DeterministicLLM produces real_llm_rate == 0.0 and must fail gate
+    report = await run_evaluation(
+        throwaway_session_factory, llm=DeterministicLLM(), mode="live"
+    )
+    assert report.real_llm_rate == 0.0
+    assert all(c.source_mode == "deterministic_grounded" for c in report.cases)
+    assert report.passed is False

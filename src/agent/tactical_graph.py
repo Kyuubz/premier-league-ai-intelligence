@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -48,18 +49,69 @@ class TacticalGraphState(TypedDict, total=False):
     verification_passed: bool
 
 
-def _verify_claims_against_facts(text: str, exact_facts: dict[str, Any]) -> bool:
-    scoreline = str(exact_facts.get("scoreline", ""))
-    home_team = str(exact_facts.get("home_team", ""))
-    away_team = str(exact_facts.get("away_team", ""))
-    home_poss = str(exact_facts.get("home_possession_pct", ""))
-    if scoreline and scoreline not in text:
+def _allowed_fact_numbers(exact_facts: dict[str, Any]) -> set[float]:
+    allowed: set[float] = set()
+    numeric_keys = (
+        "home_score",
+        "away_score",
+        "home_possession_pct",
+        "away_possession_pct",
+        "verified_event_count",
+        "final_third_entries",
+    )
+    for key in numeric_keys:
+        val = exact_facts.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            fval = round(float(val), 1)
+            allowed.add(fval)
+            if fval.is_integer():
+                allowed.add(float(int(fval)))
+    return allowed
+
+
+def _verify_claims_against_facts(
+    text: str,
+    exact_facts: dict[str, Any],
+    *,
+    retrieved_count: int | None = None,
+) -> bool:
+    if not text or not text.strip():
         return False
-    if home_team and home_team not in text:
+
+    lowered = text.lower()
+    home_team = str(exact_facts.get("home_team", "")).strip()
+    away_team = str(exact_facts.get("away_team", "")).strip()
+    if home_team and home_team.lower() not in lowered:
         return False
-    if away_team and away_team not in text:
+    if away_team and away_team.lower() not in lowered:
         return False
-    return not (home_poss and home_poss not in text)
+
+    if "home_score" in exact_facts and "away_score" in exact_facts:
+        hs = int(exact_facts["home_score"])
+        aws = int(exact_facts["away_score"])
+        score_pat = re.compile(rf"\b{hs}\s*(?:[-\u2013\u2014]|to)\s*{aws}\b", re.IGNORECASE)
+        if not score_pat.search(text):
+            return False
+
+    if "home_possession_pct" in exact_facts:
+        hp = round(float(exact_facts["home_possession_pct"]), 1)
+        hp_forms = [re.escape(f"{hp:.1f}")]
+        if hp.is_integer():
+            hp_forms.append(re.escape(str(int(hp))))
+        poss_pat = re.compile(rf"(?<!\d)(?:{'|'.join(hp_forms)})\s*%", re.IGNORECASE)
+        if not poss_pat.search(text):
+            return False
+
+    allowed_nums = _allowed_fact_numbers(exact_facts)
+    if retrieved_count is not None:
+        allowed_nums.add(float(retrieved_count))
+
+    for raw_num in re.findall(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?", text):
+        parsed = round(float(raw_num), 1)
+        if parsed not in allowed_nums:
+            return False
+
+    return True
 
 
 def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = None):
@@ -196,7 +248,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
     async def verify_claims(state: TacticalGraphState) -> dict[str, Any]:
         facts = state["exact_facts"]
         verdict = state.get("verdict_text", "")
-        if _verify_claims_against_facts(verdict, facts):
+        if _verify_claims_against_facts(verdict, facts, retrieved_count=len(state.get('similar_moments', []))):
             return {"verification_passed": True}
 
         retry_briefing = await active_llm.synthesize(
@@ -209,7 +261,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             attacker_notes=state.get("attacker_notes", ""),
             defender_notes=state.get("defender_notes", ""),
         )
-        if _verify_claims_against_facts(retry_briefing.verdict_text, facts):
+        if _verify_claims_against_facts(retry_briefing.verdict_text, facts, retrieved_count=len(state.get('similar_moments', []))):
             return {
                 "attacker_thesis": retry_briefing.attacker_thesis,
                 "defender_thesis": retry_briefing.defender_thesis,
