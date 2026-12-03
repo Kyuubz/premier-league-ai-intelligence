@@ -24,6 +24,7 @@ from src.agent.tactical_graph import PROMPT_VERSION, build_tactical_graph
 from src.db.models import Base
 from src.db.repository import ingest_event_idempotent, save_tactical_summary
 from src.db.session import DATABASE_URL as DEFAULT_DB_URL
+from src.schemas.events import MatchEvent
 
 FIXTURE_PAIRS: list[tuple[str, str]] = [
     ("Arsenal", "Chelsea"),
@@ -72,22 +73,28 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
     scenarios: list[dict[str, Any]] = []
 
     # 32 seeded generator matches (4 seeds per fixture pair)
+    seeded_goal_count = 0
     for idx in range(32):
         seed = 1000 + idx
         home, away = FIXTURE_PAIRS[idx % len(FIXTURE_PAIRS)]
         match_id = f"eval_gen_{seed}"
         random.seed(seed)
         raw_events = generate_synthetic_stream(
-            num_events=18 + (idx % 12),
+            num_events=45 + (idx % 16),
             match_id=8650,
             teams=[home, away],
+            save_json=False,
         )
         events: list[dict[str, Any]] = []
         for e_idx, ev in enumerate(raw_events):
-            d = ev.model_dump(mode="json") if hasattr(ev, "model_dump") else dict(ev)
-            d["event_id"] = f"{match_id}_e_{e_idx}"
-            d["match_id"] = match_id
-            events.append(d)
+            raw_dict = ev.model_dump(mode="json") if hasattr(ev, "model_dump") else dict(ev)
+            raw_dict["event_id"] = f"{match_id}_e_{e_idx}"
+            raw_dict["match_id"] = match_id
+            validated = MatchEvent.model_validate(raw_dict)
+            assert validated.team_name in {home, away}
+            if validated.event_type.value == "GOAL":
+                seeded_goal_count += 1
+            events.append(validated.model_dump(mode="json"))
 
         scenarios.append(
             {
@@ -101,6 +108,8 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             }
         )
 
+    assert seeded_goal_count > 0, "Seeded generator scenarios must not all be 0-0"
+
     # 8 adversarial scenarios: 0-0 ties, zero-event matches, unknown teams, high-scoring thrillers
     adversarial: list[dict[str, Any]] = [
         # 2x 0-0 ties (only passes/tackles, zero goals)
@@ -108,12 +117,14 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_tie_0_0_stalemate",
             "category": "adversarial_tie",
             "match_id": "eval_adv_tie_1",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "Arsenal",
             "away_team": "Liverpool",
             "events": [
                 {
                     "event_id": "adv_t1_1",
                     "match_id": "eval_adv_tie_1",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "PASS",
                     "team_name": "Arsenal",
                     "player_name": "Declan Rice",
@@ -124,6 +135,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 {
                     "event_id": "adv_t1_2",
                     "match_id": "eval_adv_tie_1",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "PASS",
                     "team_name": "Liverpool",
                     "player_name": "Virgil van Dijk",
@@ -138,12 +150,14 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_tie_2_2_late_equalizer",
             "category": "adversarial_tie",
             "match_id": "eval_adv_tie_2",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "Chelsea",
             "away_team": "Tottenham",
             "events": [
                 {
                     "event_id": "adv_t2_1",
                     "match_id": "eval_adv_tie_2",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Chelsea",
                     "player_name": "Cole Palmer",
@@ -154,6 +168,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 {
                     "event_id": "adv_t2_2",
                     "match_id": "eval_adv_tie_2",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Tottenham",
                     "player_name": "Son Heung-min",
@@ -169,6 +184,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_zero_events_pre_kickoff",
             "category": "adversarial_zero_events",
             "match_id": "eval_adv_zero_1",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "Home",
             "away_team": "Away",
             "events": [],
@@ -178,6 +194,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_zero_events_abandoned_feed",
             "category": "adversarial_zero_events",
             "match_id": "eval_adv_zero_2",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "Home",
             "away_team": "Away",
             "events": [],
@@ -188,12 +205,14 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_unknown_team_query",
             "category": "adversarial_unknown_team",
             "match_id": "eval_adv_unk_1",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "AFC Richmond",
             "away_team": "West Ham",
             "events": [
                 {
                     "event_id": "adv_u1_1",
                     "match_id": "eval_adv_unk_1",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "AFC Richmond",
                     "player_name": "Jamie Tartt",
@@ -208,12 +227,14 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_unknown_unseen_club",
             "category": "adversarial_unknown_team",
             "match_id": "eval_adv_unk_2",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "Wrexham AFC",
             "away_team": "Notts County",
             "events": [
                 {
                     "event_id": "adv_u2_1",
                     "match_id": "eval_adv_unk_2",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Wrexham AFC",
                     "player_name": "Paul Mullin",
@@ -224,6 +245,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 {
                     "event_id": "adv_u2_2",
                     "match_id": "eval_adv_unk_2",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Notts County",
                     "player_name": "Macaulay Langstaff",
@@ -239,12 +261,14 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_penalty_red_card_swing",
             "category": "adversarial_high_impact",
             "match_id": "eval_adv_hi_1",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "Manchester United",
             "away_team": "Newcastle",
             "events": [
                 {
                     "event_id": "adv_h1_1",
                     "match_id": "eval_adv_hi_1",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "RED_CARD",
                     "team_name": "Newcastle",
                     "player_name": "Bruno Guimaraes",
@@ -255,6 +279,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 {
                     "event_id": "adv_h1_2",
                     "match_id": "eval_adv_hi_1",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "PENALTY",
                     "team_name": "Manchester United",
                     "player_name": "Bruno Fernandes",
@@ -265,6 +290,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 {
                     "event_id": "adv_h1_3",
                     "match_id": "eval_adv_hi_1",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Manchester United",
                     "player_name": "Bruno Fernandes",
@@ -279,12 +305,14 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "case_id": "adv_100_pct_possession_dominance",
             "category": "adversarial_high_impact",
             "match_id": "eval_adv_hi_2",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "home_team": "Manchester City",
             "away_team": "Everton",
             "events": [
                 {
                     "event_id": "adv_h2_1",
                     "match_id": "eval_adv_hi_2",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "PASS",
                     "team_name": "Manchester City",
                     "player_name": "Rodri",
@@ -295,6 +323,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 {
                     "event_id": "adv_h2_2",
                     "match_id": "eval_adv_hi_2",
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Manchester City",
                     "player_name": "Erling Haaland",
@@ -306,6 +335,11 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
             "question": "Summarize scoreline and possession dominance.",
         },
     ]
+
+    for adv in adversarial:
+        adv["events"] = [
+            MatchEvent.model_validate(ev).model_dump(mode="json") for ev in adv["events"]
+        ]
 
     return scenarios + adversarial
 

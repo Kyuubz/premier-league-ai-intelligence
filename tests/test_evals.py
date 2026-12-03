@@ -13,3 +13,20 @@ async def test_eval_suite(throwaway_session_factory):
     assert report.p95_latency_ms >= report.p50_latency_ms
     assert report.prompt_version.startswith("v")
     assert report.passed is True
+
+def test_eval_seeding_honours_teams_and_scores():
+    from evals.run_eval import _build_40_scenarios
+
+    scenarios = _build_40_scenarios()
+    seeded = [s for s in scenarios if s["category"] == "seeded_generator"]
+    assert len(seeded) == 32
+
+    non_zero_scores = 0
+    for s in seeded:
+        teams_in_events = {ev["team_name"] for ev in s["events"]}
+        assert teams_in_events <= {s["home_team"], s["away_team"]}
+        goals = sum(1 for ev in s["events"] if ev["event_type"] == "GOAL")
+        if goals > 0:
+            non_zero_scores += 1
+
+    assert non_zero_scores >= 5

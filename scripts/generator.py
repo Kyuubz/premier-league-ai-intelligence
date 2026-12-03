@@ -128,15 +128,32 @@ def generate_synthetic_stream(
             df = pd.read_parquet(kloppy_path)
             valid_df = df.dropna(subset=["team", "player"])
             valid_df = valid_df[valid_df["player"] != "Unknown"]
-            team_rosters = (
+            raw_rosters = (
                 valid_df.groupby("team")["player"]
                 .unique()
                 .apply(list)
                 .to_dict()
             )
-            teams = list(team_rosters.keys())
-            if goalkeepers is None:
-                goalkeepers = _infer_goalkeepers(valid_df, team_rosters)
+            inferred_gks = _infer_goalkeepers(valid_df, raw_rosters)
+            orig_teams = list(raw_rosters.keys())
+            if teams is not None:
+                team_rosters = {}
+                mapped_gks: dict[str, str] = {}
+                for idx, requested_team in enumerate(teams):
+                    if idx < len(orig_teams):
+                        src_team = orig_teams[idx]
+                        team_rosters[requested_team] = raw_rosters[src_team]
+                        if src_team in inferred_gks:
+                            mapped_gks[requested_team] = inferred_gks[src_team]
+                    else:
+                        team_rosters[requested_team] = [f"{requested_team} Player {n}" for n in range(1, 12)]
+                if goalkeepers is None:
+                    goalkeepers = mapped_gks
+            else:
+                team_rosters = raw_rosters
+                teams = orig_teams
+                if goalkeepers is None:
+                    goalkeepers = inferred_gks
         else:
             team_rosters = {team: players for team in teams}
     elif teams is None:
