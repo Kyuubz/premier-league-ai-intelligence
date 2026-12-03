@@ -120,3 +120,95 @@ async def test_stats_counters(throwaway_session_factory):
         "corners": 0,
         "fouls": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_two_matches_shared_event_ids(throwaway_session_factory):
+    from src.db.models import TacticalSummaryRecord
+
+    shared_event_id = "evt_shared_001"
+    match_a = "match_alpha_001"
+    match_b = "match_beta_002"
+
+    async with throwaway_session_factory() as s:
+        assert (
+            await ingest_event_idempotent(
+                s,
+                {
+                    "event_id": shared_event_id,
+                    "match_id": match_a,
+                    "event_type": "GOAL",
+                    "team_name": "Arsenal",
+                    "player_name": "Bukayo Saka",
+                    "match_clock_sec": 120.0,
+                    "start_x": 110.0,
+                    "start_y": 38.0,
+                },
+                "Arsenal",
+                "Chelsea",
+            )
+            is True
+        )
+        assert (
+            await ingest_event_idempotent(
+                s,
+                {
+                    "event_id": shared_event_id,
+                    "match_id": match_b,
+                    "event_type": "GOAL",
+                    "team_name": "Liverpool",
+                    "player_name": "Mohamed Salah",
+                    "match_clock_sec": 120.0,
+                    "start_x": 112.0,
+                    "start_y": 42.0,
+                },
+                "Liverpool",
+                "Everton",
+            )
+            is True
+        )
+
+        await save_tactical_summary(
+            s,
+            match_id=match_a,
+            trigger_event_id=shared_event_id,
+            trigger_event_type="GOAL",
+            match_clock_sec=120.0,
+            verdict_text="Arsenal opener",
+            structured_json={"scoreline": "Arsenal 1-0 Chelsea"},
+            embedding=[0.1] * 1536,
+        )
+        await save_tactical_summary(
+            s,
+            match_id=match_b,
+            trigger_event_id=shared_event_id,
+            trigger_event_type="GOAL",
+            match_clock_sec=120.0,
+            verdict_text="Liverpool opener",
+            structured_json={"scoreline": "Liverpool 1-0 Everton"},
+            embedding=[0.2] * 1536,
+        )
+        # Duplicate within same match must still be ignored
+        await save_tactical_summary(
+            s,
+            match_id=match_a,
+            trigger_event_id=shared_event_id,
+            trigger_event_type="GOAL",
+            match_clock_sec=120.0,
+            verdict_text="Duplicate Arsenal opener",
+            structured_json={"scoreline": "Arsenal 1-0 Chelsea"},
+            embedding=[0.1] * 1536,
+        )
+
+    async with throwaway_session_factory() as s:
+        rows = (
+            await s.execute(
+                select(TacticalSummaryRecord)
+                .where(TacticalSummaryRecord.trigger_event_id == shared_event_id)
+                .order_by(TacticalSummaryRecord.match_id)
+            )
+        ).scalars().all()
+
+    assert len(rows) == 2
+    assert [r.match_id for r in rows] == [match_a, match_b]
+    assert [r.verdict_text for r in rows] == ["Arsenal opener", "Liverpool opener"]

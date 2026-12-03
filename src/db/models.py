@@ -75,6 +75,11 @@ class MatchStateSnapshot(Base):
 class TacticalSummaryRecord(Base):
     __tablename__ = "tactical_summaries"
     __table_args__ = (
+        UniqueConstraint(
+            "match_id",
+            "trigger_event_id",
+            name="uq_tactical_summaries_match_id_trigger_event_id",
+        ),
         Index(
             "ix_tactical_summaries_embedding_hnsw",
             "embedding",
@@ -86,7 +91,7 @@ class TacticalSummaryRecord(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     match_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    trigger_event_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    trigger_event_id: Mapped[str] = mapped_column(String(64), nullable=False)
     trigger_event_type: Mapped[str] = mapped_column(String(32), nullable=False)
     match_clock_sec: Mapped[float] = mapped_column(Float, nullable=False)
     verdict_text: Mapped[str] = mapped_column(Text, nullable=False)

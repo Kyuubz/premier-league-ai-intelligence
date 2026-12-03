@@ -163,7 +163,7 @@ async def save_tactical_summary(
                 embedding_model=embedding_model,
                 embedding=embedding,
             )
-            .on_conflict_do_nothing(index_elements=["trigger_event_id"])
+            .on_conflict_do_nothing(index_elements=["match_id", "trigger_event_id"])
         )
         await session.execute(stmt)
 
