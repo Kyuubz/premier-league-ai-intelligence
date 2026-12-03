@@ -1,9 +1,12 @@
-﻿import os
+from __future__ import annotations
 
-from dotenv import load_dotenv
+import os
+
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-load_dotenv()
+from src.config import ensure_env_loaded
+
+ensure_env_loaded()
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
