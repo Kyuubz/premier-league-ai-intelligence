@@ -1,10 +1,8 @@
-from dotenv import load_dotenv
-
-
 import asyncio
 import json
 import time
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -17,12 +15,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agent.foundry_client import get_tactical_llm
 from src.agent.tactical_graph import generate_and_persist_tactical_brief
+from src.config import ensure_env_loaded
 from src.db.models import MatchEventRecord, MatchStateSnapshot, TacticalSummaryRecord
 from src.db.session import AsyncSessionLocal
 from src.observability.telemetry import init_telemetry, traced_stage
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ensure_env_loaded()
+    yield
+
+
 init_telemetry()
-app = FastAPI(title="Tactical Football AI Engine", version="1.0.0")
+app = FastAPI(title="Tactical Football AI Engine", version="1.0.0", lifespan=lifespan)
 _PROPAGATOR = TraceContextTextMapPropagator()
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
