@@ -11,7 +11,12 @@ from azure.core.exceptions import AzureError
 from azure.identity.aio import DefaultAzureCredential
 from openai import AsyncOpenAI, OpenAIError
 
-from src.agent.llm_seam import DeterministicLLM, TacticalBriefing, TacticalLLM
+from src.agent.llm_seam import (
+    DeterministicLLM,
+    EmbeddingUnavailableError,
+    TacticalBriefing,
+    TacticalLLM,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,8 +92,8 @@ class FoundryTacticalClient:
         try:
             return await asyncio.wait_for(_call(), timeout=self._timeout_sec)
         except (TimeoutError, AzureError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
-            logger.warning("Foundry embed failed (%s); falling back to DeterministicLLM.", exc)
-            return await self._fallback.embed(text)
+            logger.warning("Foundry embed failed (%s); refusing deterministic vector fallback.", exc)
+            raise EmbeddingUnavailableError(f"Foundry embed unavailable: {exc}") from exc
 
     async def synthesize(
         self,
@@ -166,8 +171,8 @@ class OpenAITacticalClient:
             )
             return list(resp.data[0].embedding)
         except (TimeoutError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
-            logger.warning("OpenAI embed failed (%s); falling back to DeterministicLLM.", exc)
-            return await self._fallback.embed(text)
+            logger.warning("OpenAI embed failed (%s); refusing deterministic vector fallback.", exc)
+            raise EmbeddingUnavailableError(f"OpenAI embed unavailable: {exc}") from exc
 
     async def synthesize(
         self,

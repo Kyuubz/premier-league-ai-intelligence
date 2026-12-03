@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.agent.llm_seam import DeterministicLLM, TacticalLLM
+from src.agent.llm_seam import DeterministicLLM, EmbeddingUnavailableError, TacticalLLM
 from src.db.models import MatchEventRecord, MatchStateSnapshot
 from src.db.repository import find_similar_tactical_moments
+
+logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "v2.1-grounded"
 
@@ -136,7 +139,11 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
     async def retrieve_moments(state: TacticalGraphState) -> dict[str, Any]:
         facts = state["exact_facts"]
         query_text = f"{state.get('question', '')} | {facts['scoreline']} | {facts['latest_event_type']}"
-        query_vec = await active_llm.embed(query_text)
+        try:
+            query_vec = await active_llm.embed(query_text)
+        except EmbeddingUnavailableError as exc:
+            logger.warning("Skipping vector retrieval due to embedding fallback: %s", exc)
+            return {"similar_moments": []}
         rows = await find_similar_tactical_moments(
             db_session,
             query_vec,
@@ -297,17 +304,21 @@ async def generate_and_persist_tactical_brief(
         and verdict_text
         and source_mode != "deterministic_grounded"
     ):
-        embedding = await active_llm.embed(verdict_text)
-        await save_tactical_summary(
-            db_session,
-            match_id=match_id,
-            trigger_event_id=str(latest.get("event_id", "latest")),
-            trigger_event_type=str(latest.get("event_type", "SNAPSHOT")),
-            match_clock_sec=float(latest.get("match_clock_sec", 0.0)),
-            verdict_text=verdict_text,
-            structured_json=structured_json,
-            embedding=embedding,
-            embedding_model=active_llm.model_name,
-        )
+        try:
+            embedding = await active_llm.embed(verdict_text)
+        except EmbeddingUnavailableError as exc:
+            logger.warning("Skipping vector persistence due to embedding fallback: %s", exc)
+        else:
+            await save_tactical_summary(
+                db_session,
+                match_id=match_id,
+                trigger_event_id=str(latest.get("event_id", "latest")),
+                trigger_event_type=str(latest.get("event_type", "SNAPSHOT")),
+                match_clock_sec=float(latest.get("match_clock_sec", 0.0)),
+                verdict_text=verdict_text,
+                structured_json=structured_json,
+                embedding=embedding,
+                embedding_model=active_llm.model_name,
+            )
 
     return {**state, "structured_json": structured_json}
