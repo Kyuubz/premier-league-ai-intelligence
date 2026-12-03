@@ -103,3 +103,93 @@ async def test_ordering(throwaway_session_factory):
     clocks = [e["match_clock_sec"] for e in state["recent_events"]]
     assert clocks == [15.0, 60.0]
     assert "Mario Mandžukić" in state["verdict_text"]
+
+@pytest.mark.asyncio
+async def test_api_state_stats_possession_and_debate(throwaway_session_factory):
+    from src.agent.tactical_graph import generate_and_persist_tactical_brief
+
+    match_id = "test_api_state_full"
+    events = [
+        {
+            "event_id": "st_1",
+            "match_id": match_id,
+            "event_type": "PASS",
+            "team_name": "Arsenal",
+            "player_name": "Declan Rice",
+            "match_clock_sec": 10.0,
+            "start_x": 55.0,
+            "start_y": 40.0,
+        },
+        {
+            "event_id": "st_2",
+            "match_id": match_id,
+            "event_type": "SHOT",
+            "team_name": "Arsenal",
+            "player_name": "Bukayo Saka",
+            "outcome": "Saved",
+            "match_clock_sec": 25.0,
+            "start_x": 108.0,
+            "start_y": 38.0,
+        },
+        {
+            "event_id": "st_3",
+            "match_id": match_id,
+            "event_type": "GOAL",
+            "team_name": "Arsenal",
+            "player_name": "Kai Havertz",
+            "outcome": "Goal",
+            "match_clock_sec": 30.0,
+            "start_x": 114.0,
+            "start_y": 40.0,
+        },
+        {
+            "event_id": "st_4",
+            "match_id": match_id,
+            "event_type": "FOUL",
+            "team_name": "Chelsea",
+            "player_name": "Moises Caicedo",
+            "match_clock_sec": 45.0,
+            "start_x": 65.0,
+            "start_y": 42.0,
+        },
+    ]
+
+    async with throwaway_session_factory() as s:
+        for ev in events:
+            await ingest_event_idempotent(s, ev, home_team="Arsenal", away_team="Chelsea")
+        await generate_and_persist_tactical_brief(s, match_id=match_id)
+
+    async def override_get_db():
+        async with throwaway_session_factory() as s:
+            yield s
+
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/api/state", params={"match_id": match_id})
+            assert resp.status_code == 200
+            data = resp.json()
+
+        assert data["score"] == {"Arsenal": 1, "Chelsea": 0}
+        assert data["possession_pct"] == {"Arsenal": 75, "Chelsea": 25}
+        assert data["stats"]["Arsenal"] == {
+            "possession_events": 3,
+            "passes": 1,
+            "shots": 1,
+            "shots_on_target": 1,
+            "corners": 0,
+            "fouls": 0,
+        }
+        assert data["stats"]["Chelsea"] == {
+            "possession_events": 1,
+            "passes": 0,
+            "shots": 0,
+            "shots_on_target": 0,
+            "corners": 0,
+            "fouls": 1,
+        }
+        assert "Arsenal 1-0 Chelsea" in data["latest_verdict"]
+        assert "final-third entries" in data["latest_debate"]["attack"]
+        assert "territory split" in data["latest_debate"]["defense"]
+    finally:
+        app.dependency_overrides.clear()
