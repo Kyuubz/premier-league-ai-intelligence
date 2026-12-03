@@ -12,6 +12,7 @@ async def test_local(throwaway_session_factory, monkeypatch):
         {
             "event_id": "1",
             "match_id": "SYNTH-7777",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "event_type": "KICK_OFF",
             "team_name": "Croatia",
             "player_name": "Luka Modrić",
@@ -26,6 +27,7 @@ async def test_local(throwaway_session_factory, monkeypatch):
         {
             "event_id": "2",
             "match_id": "SYNTH-7777",
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "event_type": "GOAL",
             "team_name": "Croatia",
             "player_name": "Ante Rebić",
@@ -74,6 +76,7 @@ async def test_azure(monkeypatch):
             {
                 "event_id": "1",
                 "match_id": "SYNTH-8888",
+                "timestamp": "2026-12-01T15:00:00+00:00",
                 "event_type": "PASS",
                 "team_name": "England",
                 "player_name": "Harry Kane",

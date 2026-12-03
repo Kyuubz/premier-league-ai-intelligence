@@ -30,6 +30,7 @@ async def test_e2e_smoke(throwaway_session_factory):
                 {
                     "event_id": "smoke_evt_1",
                     "match_id": match_id,
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Arsenal",
                     "player_name": "Bukayo Saka",

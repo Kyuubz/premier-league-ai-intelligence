@@ -68,6 +68,7 @@ async def test_dlq_replay(throwaway_session_factory):
                 {
                     "event_id": "evt_sb_1",
                     "match_id": match_id,
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "PASS",
                     "team_name": "Croatia",
                     "player_name": "Luka Modrić",
@@ -93,6 +94,7 @@ async def test_dlq_replay(throwaway_session_factory):
                 {
                     "event_id": "evt_sb_2",
                     "match_id": match_id,
+                    "timestamp": "2026-12-01T15:00:00+00:00",
                     "event_type": "GOAL",
                     "team_name": "Croatia",
                     "player_name": "Ivan Perišić",
@@ -116,6 +118,7 @@ async def test_dlq_replay(throwaway_session_factory):
         {
             "event_id": "evt_sb_replayed",
             "match_id": match_id,
+            "timestamp": "2026-12-01T15:00:00+00:00",
             "event_type": "SHOT",
             "team_name": "France",
             "player_name": "Kylian Mbappé",
@@ -163,6 +166,7 @@ async def test_fifo_halt(throwaway_session_factory):
             {
                 "event_id": "evt_1",
                 "match_id": match_id,
+                "timestamp": "2026-12-01T15:00:00+00:00",
                 "event_type": "PASS",
                 "team_name": "Croatia",
                 "player_name": "Luka Modrić",
@@ -179,6 +183,7 @@ async def test_fifo_halt(throwaway_session_factory):
             {
                 "event_id": "evt_2",
                 "match_id": match_id,
+                "timestamp": "2026-12-01T15:00:00+00:00",
                 "event_type": "GOAL",
                 "team_name": "Croatia",
                 "player_name": "Ante Rebić",

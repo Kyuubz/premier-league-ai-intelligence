@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from enum import Enum
 from typing import Annotated
 
@@ -11,18 +10,29 @@ class EventType(str, Enum):
     KICK_OFF = "KICK_OFF"
     PASS = "PASS"
     CARRY = "CARRY"
+    BALL_RECEIPT = "BALL_RECEIPT"
     PRESSURE = "PRESSURE"
     DUEL = "DUEL"
+    TACKLE = "TACKLE"
+    INTERCEPTION = "INTERCEPTION"
+    CLEARANCE = "CLEARANCE"
+    DISPOSSESSED = "DISPOSSESSED"
     SHOT = "SHOT"
     SAVE = "SAVE"
     GOAL = "GOAL"
     FOUL = "FOUL"
+    YELLOW_CARD = "YELLOW_CARD"
+    RED_CARD = "RED_CARD"
+    OFFSIDE = "OFFSIDE"
+    SUBSTITUTION = "SUBSTITUTION"
     OUT_OF_BOUNDS = "OUT_OF_BOUNDS"
     THROW_IN = "THROW_IN"
     CORNER = "CORNER"
     GOAL_KICK = "GOAL_KICK"
     FREE_KICK = "FREE_KICK"
     PENALTY = "PENALTY"
+    HALF_TIME = "HALF_TIME"
+    FULL_TIME = "FULL_TIME"
 
 
 def _coerce_event_id(value: object) -> str:
@@ -53,7 +63,7 @@ class MatchEvent(BaseModel):
 
     event_id: EventIdStr
     match_id: str = Field(min_length=1, max_length=64)
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())  # noqa: UP017
+    timestamp: str = Field(min_length=1)
     match_clock_sec: float = Field(default=0.0, ge=0.0)
     time_delta_sec: float = Field(default=0.0, ge=0.0)
     event_type: NormalizedEventType

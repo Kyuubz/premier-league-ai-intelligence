@@ -13,6 +13,7 @@ def test_aliases():
     event = MatchEvent(
         event_id=1,
         match_id="SYNTH-8650",
+        timestamp="2026-12-01T15:00:00+00:00",
         event_type="pass",
         team_id="England",
         player_id="Harry Kane",
@@ -36,6 +37,7 @@ def test_invalid():
         MatchEvent(
             event_id="evt-1",
             match_id="SYNTH-8650",
+            timestamp="2026-12-01T15:00:00+00:00",
             event_type="PASS",
             team_name="England",
             player_name="Harry Kane",
@@ -48,6 +50,7 @@ def test_invalid():
         MatchEvent(
             event_id="evt-2",
             match_id="SYNTH-8650",
+            timestamp="2026-12-01T15:00:00+00:00",
             event_type="PASS",
             team_name="England",
             player_name="Harry Kane",
@@ -146,3 +149,13 @@ def test_transitions():
                 assert curr["event_type"] in {"CORNER", "GOAL_KICK"}
             else:
                 assert curr["event_type"] == "THROW_IN"
+
+def test_missing_timestamp_rejected():
+    with pytest.raises(ValidationError):
+        MatchEvent(
+            event_id="evt-no-ts",
+            match_id="SYNTH-8650",
+            event_type="RED_CARD",
+            team_name="England",
+            player_name="Harry Kane",
+        )
