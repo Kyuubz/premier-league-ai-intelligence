@@ -42,3 +42,16 @@ async def test_otel(throwaway_session_factory):
             assert prop_resp.headers["traceparent"].split("-")[1] == upstream_trace_id
     finally:
         app.dependency_overrides.clear()
+
+def test_no_bom_or_mojibake():
+    for folder in ("src", "tests", "scripts", "evals", "docs", ".github", "infra"):
+        root = Path(folder)
+        if not root.exists():
+            continue
+        for f in root.rglob("*"):
+            if f.is_file() and f.suffix in {".py", ".md", ".yml", ".yaml", ".toml", ".tf"}:
+                raw = f.read_bytes()
+                assert not raw.startswith(b"\xef\xbb\xbf"), f"UTF-8 BOM found in {f}"
+                txt = raw.decode("utf-8")
+                for marker in ("\ufffd", "\u00c3\u00bc", "\u00c3\u00a9", "\u00e2\u20ac\u201d", "\u00e2\u20ac\u201c"):
+                    assert marker not in txt, f"Mojibake {marker!r} found in {f}"

@@ -147,7 +147,7 @@ def test_verify_format_insensitive_and_rejects_ungrounded_numbers():
 
     # Format variations: lowercase team names, en-dash/to scoreline, whole-number possession %
     assert _verify_claims_against_facts(
-        "arsenal lead chelsea 2–1 with 60% possession across 12 tracked events.", facts
+        "arsenal lead chelsea 2\u20131 with 60% possession across 12 tracked events.", facts
     )
     assert _verify_claims_against_facts(
         "Arsenal 2 to 1 Chelsea; 60.0 % possession and 4 final-third entries.", facts

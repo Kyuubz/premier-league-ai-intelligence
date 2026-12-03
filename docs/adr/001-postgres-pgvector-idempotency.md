@@ -1,4 +1,4 @@
-﻿# ADR-001: Single PostgreSQL + pgvector Store with Canonical SHA-256 Idempotency
+# ADR-001: Single PostgreSQL + pgvector Store with Canonical SHA-256 Idempotency
 
 ## Status
 Accepted
