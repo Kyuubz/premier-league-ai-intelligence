@@ -7,6 +7,10 @@ from typing import Any, Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 
+class EmbeddingUnavailableError(RuntimeError):
+    """Raised when a remote embedding provider fails so callers do not mix vector spaces."""
+
+
 class TacticalBriefing(BaseModel):
     headline: str = Field(min_length=1)
     attacker_thesis: str = Field(min_length=1)

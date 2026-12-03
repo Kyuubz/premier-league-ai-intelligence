@@ -7,7 +7,11 @@ import pytest
 from sqlalchemy import select
 
 from src.agent.foundry_client import FoundryTacticalClient, get_tactical_llm
-from src.agent.llm_seam import DeterministicLLM, TacticalBriefing
+from src.agent.llm_seam import (
+    DeterministicLLM,
+    EmbeddingUnavailableError,
+    TacticalBriefing,
+)
 from src.agent.tactical_graph import generate_and_persist_tactical_brief
 from src.db.models import TacticalSummaryRecord
 from src.db.repository import (
@@ -36,7 +40,7 @@ def test_factory(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_fallback():
+async def test_fallback(throwaway_session_factory):
     briefing = TacticalBriefing(
         headline="Croatia 1-0 France",
         attacker_thesis="Half-space overload unlocked central shot.",
@@ -89,12 +93,11 @@ async def test_fallback():
         assert res.source_mode == "foundry_hybrid"
         assert "Croatia 1-0 France" in res.verdict_text
 
-    # Simulate Foundry outage -> automatic fallback to DeterministicLLM
-    with (
-        patch("src.agent.foundry_client.DefaultAzureCredential", side_effect=RuntimeError("AAD unreachable")),
-    ):
-        fb_vec = await client.embed("Fallback query")
-        assert len(fb_vec) == 1536
+    # Simulate Foundry outage: embed() raises EmbeddingUnavailableError and synthesize() falls back
+    with patch("src.agent.foundry_client.DefaultAzureCredential", side_effect=RuntimeError("AAD unreachable")):
+        with pytest.raises(EmbeddingUnavailableError):
+            await client.embed("Fallback query")
+
         fb_res = await client.synthesize(
             question="Analyze match",
             exact_facts={
@@ -109,6 +112,63 @@ async def test_fallback():
             defender_notes="D",
         )
         assert fb_res.source_mode == "deterministic_grounded"
+
+    # Graph must skip vector retrieval and persistence when embed() fails, even if chat succeeds
+    match_id = "test_embed_fallback_skip"
+    async with throwaway_session_factory() as s:
+        await ingest_event_idempotent(
+            s,
+            {
+                "event_id": "evt_fb_1",
+                "match_id": match_id,
+                "event_type": "GOAL",
+                "team_name": "Croatia",
+                "player_name": "Luka Modric",
+                "match_clock_sec": 45.0,
+                "start_x": 110.0,
+                "start_y": 40.0,
+            },
+            home_team="Croatia",
+            away_team="France",
+        )
+        # Seed an existing vector row that should NOT be retrieved when embed() fails
+        await save_tactical_summary(
+            s,
+            match_id=match_id,
+            trigger_event_id="evt_fb_seed",
+            trigger_event_type="SHOT",
+            match_clock_sec=10.0,
+            verdict_text="Seeded prior moment",
+            structured_json={"scoreline": "Croatia 0-0 France"},
+            embedding=[0.25] * 1536,
+            embedding_model="foundry:text-embedding-3-small",
+        )
+
+    valid_briefing = briefing.model_copy(
+        update={"verdict_text": "Croatia 1-0 France with Croatia holding 100.0% possession."}
+    )
+    mock_oai.beta.chat.completions.parse = AsyncMock(
+        return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=valid_briefing))])
+    )
+    mock_oai.embeddings.create = AsyncMock(side_effect=RuntimeError("Embedding deployment down"))
+
+    with (
+        patch("src.agent.foundry_client.DefaultAzureCredential", return_value=mock_cred_cm),
+        patch("src.agent.foundry_client.AIProjectClient", return_value=mock_proj_cm),
+    ):
+        async with throwaway_session_factory() as s:
+            out = await generate_and_persist_tactical_brief(
+                s, match_id=match_id, question="Analyze goal", llm=client
+            )
+            assert out["similar_moments"] == []
+            assert out["source_mode"] == "foundry_hybrid"
+
+            rows = (
+                await s.execute(select(TacticalSummaryRecord).where(TacticalSummaryRecord.match_id == match_id))
+            ).scalars().all()
+            # Only the pre-seeded row exists; failed-embedding vector was NOT persisted
+            assert len(rows) == 1
+            assert rows[0].trigger_event_id == "evt_fb_seed"
 
 
 @pytest.mark.asyncio
