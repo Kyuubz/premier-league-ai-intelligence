@@ -1,4 +1,4 @@
-﻿# Tactical Football AI Engine
+# Tactical Football AI Engine
 
 An event-driven telemetry and tactical analysis service that ingests live match events with exactly-once persistence, processes per-match streams sequentially, and serves grounded tactical briefings over Server-Sent Events (SSE).
 

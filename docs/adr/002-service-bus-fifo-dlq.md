@@ -1,4 +1,4 @@
-﻿# ADR-002: Azure Service Bus FIFO Sessions and Explicit Poison-Pill Dead-Lettering
+# ADR-002: Azure Service Bus FIFO Sessions and Explicit Poison-Pill Dead-Lettering
 
 ## Status
 Accepted

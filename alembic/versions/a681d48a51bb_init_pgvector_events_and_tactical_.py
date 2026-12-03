@@ -1,4 +1,4 @@
-﻿"""init_pgvector_events_and_tactical_summaries
+"""init_pgvector_events_and_tactical_summaries
 
 Revision ID: a681d48a51bb
 Revises: 

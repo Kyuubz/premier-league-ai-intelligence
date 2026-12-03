@@ -1,4 +1,4 @@
-﻿# ADR-003: Deterministic SQL Grounding Guardrails in LangGraph Hybrid RAG
+# ADR-003: Deterministic SQL Grounding Guardrails in LangGraph Hybrid RAG
 
 ## Status
 Accepted

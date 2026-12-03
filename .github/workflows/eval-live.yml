@@ -56,10 +56,10 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run 40-scenario live Foundry evaluation
-        run: python -m evals.run_eval --mode live --output evals/results.json --strict
+        run: python -m evals.run_eval --mode live --output evals/report.json --strict
 
       - name: Upload eval results artifact
         uses: actions/upload-artifact@v4
         with:
           name: foundry-eval-results
-          path: evals/results.json
+          path: evals/report.json

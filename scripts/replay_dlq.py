@@ -1,4 +1,4 @@
-﻿import argparse
+import argparse
 import asyncio
 import os
 from collections.abc import Awaitable, Callable
