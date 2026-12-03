@@ -116,23 +116,38 @@ async def get_live_match_state(
     clock_sec = latest.match_clock_sec if latest else 0.0
     clock_str = f"{int(clock_sec // 60):02d}:{int(clock_sec % 60):02d}"
 
+    latest_briefing = (
+        raw_stats.get("latest_briefing")
+        if isinstance(raw_stats.get("latest_briefing"), dict)
+        else None
+    )
     structured = (summary.structured_json if summary else {}) or {}
-    debate = structured.get("debate") or {
-        "attack": structured.get("attack_argument", "Monitoring half-space progression and final-third entries."),
-        "defense": structured.get("defense_argument", "Evaluating rest-defense compactness and counter-press triggers."),
+    briefing_debate = latest_briefing.get("debate") if latest_briefing else None
+    debate = briefing_debate or structured.get("debate") or {
+        "attack": structured.get(
+            "attack_argument", "Monitoring half-space progression and final-third entries."
+        ),
+        "defense": structured.get(
+            "defense_argument", "Evaluating rest-defense compactness and counter-press triggers."
+        ),
     }
+    latest_verdict = (
+        (latest_briefing.get("verdict_text") if latest_briefing else None)
+        or (summary.verdict_text if summary else None)
+        or "Awaiting tactical synthesis..."
+    )
 
     return {
         "match_id": snapshot.match_id,
         "current_minute": clock_str,
         "last_event": latest.event_type if latest else "KICK_OFF",
         "outcome": (latest.outcome or "") if latest else "",
-        "active_player": latest.player_name if latest else "—",
+        "active_player": latest.player_name if latest else "-",
         "team_in_possession": latest.team_name if latest else home,
         "score": {home: snapshot.home_score, away: snapshot.away_score},
         "possession_pct": {home: home_pct, away: away_pct},
         "stats": {home: home_stats, away: away_stats},
-        "latest_verdict": summary.verdict_text if summary else "Awaiting tactical synthesis...",
+        "latest_verdict": latest_verdict,
         "latest_debate": debate,
         "recent_events": [
             f"[{int(r.match_clock_sec // 60):02d}:{int(r.match_clock_sec % 60):02d}] "

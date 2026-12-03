@@ -168,11 +168,35 @@ async def test_isolation(throwaway_session_factory):
         )
 
     async with throwaway_session_factory() as s:
-        await generate_and_persist_tactical_brief(s, match_id=match_id, llm=DeterministicLLM())
+        brief_res = await generate_and_persist_tactical_brief(s, match_id=match_id, llm=DeterministicLLM())
+        assert "debate" in brief_res["structured_json"]
+        assert brief_res["structured_json"]["debate"]["attack"]
+        assert brief_res["structured_json"]["debate"]["defense"]
+
         all_rows = (
             await s.execute(select(TacticalSummaryRecord).where(TacticalSummaryRecord.match_id == match_id))
         ).scalars().all()
         assert len(all_rows) == 2
+
+    from httpx import ASGITransport, AsyncClient
+
+    from src.api.main import app, get_db_session
+
+    async def _override_db():
+        async with throwaway_session_factory() as s:
+            yield s
+
+    app.dependency_overrides[get_db_session] = _override_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            state_resp = await client.get("/api/state", params={"match_id": match_id})
+            assert state_resp.status_code == 200
+            payload = state_resp.json()
+            assert "Croatia 1-0 France" in payload["latest_verdict"]
+            assert "final-third entries" in payload["latest_debate"]["attack"]
+            assert "territory split" in payload["latest_debate"]["defense"]
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_spike_v1_url_derivation():

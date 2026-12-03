@@ -38,6 +38,8 @@ class TacticalGraphState(TypedDict, total=False):
     similar_moments: list[dict[str, Any]]
     attacker_notes: str
     defender_notes: str
+    attacker_thesis: str
+    defender_thesis: str
     verdict_text: str
     source_mode: str
     verification_passed: bool
@@ -178,6 +180,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             defender_notes=state.get("defender_notes", ""),
         )
         return {
+            "attacker_thesis": briefing.attacker_thesis,
+            "defender_thesis": briefing.defender_thesis,
             "verdict_text": briefing.verdict_text,
             "source_mode": briefing.source_mode,
         }
@@ -200,6 +204,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         )
         if _verify_claims_against_facts(retry_briefing.verdict_text, facts):
             return {
+                "attacker_thesis": retry_briefing.attacker_thesis,
+                "defender_thesis": retry_briefing.defender_thesis,
                 "verdict_text": retry_briefing.verdict_text,
                 "source_mode": retry_briefing.source_mode,
                 "verification_passed": True,
@@ -213,6 +219,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             defender_notes=state.get("defender_notes", ""),
         )
         return {
+            "attacker_thesis": safe_briefing.attacker_thesis,
+            "defender_thesis": safe_briefing.defender_thesis,
             "verdict_text": safe_briefing.verdict_text,
             "source_mode": safe_briefing.source_mode,
             "verification_passed": False,
@@ -252,20 +260,43 @@ async def generate_and_persist_tactical_brief(
     verdict_text = state.get("verdict_text", "")
     recent = state.get("recent_events") or []
     latest = recent[-1] if recent else {}
+    source_mode = state.get("source_mode", "deterministic_grounded")
+    debate = {
+        "attack": state.get("attacker_thesis") or state.get("attacker_notes", ""),
+        "defense": state.get("defender_thesis") or state.get("defender_notes", ""),
+    }
 
     structured_json = {
         **facts,
-        "source_mode": state.get("source_mode", "deterministic_grounded"),
+        "debate": debate,
+        "source_mode": source_mode,
         "verification_passed": state.get("verification_passed", True),
     }
 
-    source_mode = state.get("source_mode", "deterministic_grounded")
+    if verdict_text:
+        snap = (
+            await db_session.execute(
+                select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id)
+            )
+        ).scalar_one_or_none()
+        if snap is not None:
+            updated_stats = dict(snap.stats_json or {})
+            updated_stats["latest_briefing"] = {
+                "verdict_text": verdict_text,
+                "debate": debate,
+                "source_mode": source_mode,
+                "trigger_event_id": str(latest.get("event_id", "latest")),
+                "trigger_event_type": str(latest.get("event_type", "SNAPSHOT")),
+                "match_clock_sec": float(latest.get("match_clock_sec", 0.0)),
+            }
+            snap.stats_json = updated_stats
+        await db_session.commit()
+
     if (
         facts.get("verified_event_count", 0) > 0
         and verdict_text
         and source_mode != "deterministic_grounded"
     ):
-        await db_session.commit()
         embedding = await active_llm.embed(verdict_text)
         await save_tactical_summary(
             db_session,
