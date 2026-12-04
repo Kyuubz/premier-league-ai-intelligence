@@ -31,3 +31,7 @@ def test_foundry_terraform():
     assert 'resource "azurerm_cognitive_deployment" "embed"' in combined
     assert "53ca6127-db72-4b80-b1b0-d745d6d5456d" in combined
     assert "FOUNDRY_PROJECT_ENDPOINT" in combined
+    assert "urlencode(var.postgres_admin_password)" in combined
+    assert "openai_api_key" not in combined
+    assert "00000000-0000-0000-0000-000000000000" not in combined
+    assert combined.count('name  = "FOUNDRY_PROJECT_ENDPOINT"') == 2
