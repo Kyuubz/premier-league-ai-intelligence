@@ -65,3 +65,31 @@ jobs:
           terraform fmt -check
           terraform init -backend=false
           terraform validate
+
+  build-and-push:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ACR_LOGIN_SERVER != ''
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login (GitHub OIDC Federated Credentials)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push container image to ACR
+        run: |
+          ACR_NAME="${{ vars.ACR_LOGIN_SERVER }}"
+          ACR_NAME="${ACR_NAME%%.*}"
+          az acr build \
+            --registry "$ACR_NAME" \
+            --image "tactical-engine:${{ github.sha }}" \
+            --image "tactical-engine:latest" \
+            .

@@ -1,7 +1,6 @@
 variable "subscription_id" {
-  description = "Azure Subscription ID (required by azurerm 4.x provider)"
+  description = "Azure Subscription ID for deployment"
   type        = string
-  default     = "00000000-0000-0000-0000-000000000000"
 }
 
 variable "project_name" {
@@ -34,12 +33,6 @@ variable "postgres_admin_password" {
   sensitive   = true
 }
 
-variable "openai_api_key" {
-  description = "Optional OpenAI API key for hybrid synthesis"
-  type        = string
-  default     = ""
-  sensitive   = true
-}
 
 variable "foundry_project_name" {
   description = "Azure AI Foundry project name"
