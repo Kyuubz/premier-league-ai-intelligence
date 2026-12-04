@@ -308,6 +308,7 @@ async def generate_and_persist_tactical_brief(
     match_id: str,
     question: str = "Provide live tactical analysis",
     llm: TacticalLLM | None = None,
+    persist: bool = True,
 ) -> dict[str, Any]:
     from src.db.repository import persist_latest_briefing, save_tactical_summary
 
@@ -332,7 +333,7 @@ async def generate_and_persist_tactical_brief(
         "verification_passed": state.get("verification_passed", True),
     }
 
-    if verdict_text:
+    if persist and verdict_text:
         await persist_latest_briefing(
             db_session,
             match_id=match_id,
@@ -348,7 +349,8 @@ async def generate_and_persist_tactical_brief(
         )
 
     if (
-        facts.get("verified_event_count", 0) > 0
+        persist
+        and facts.get("verified_event_count", 0) > 0
         and verdict_text
         and source_mode != "deterministic_grounded"
     ):
