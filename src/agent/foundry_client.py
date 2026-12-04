@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -47,7 +48,7 @@ def _build_user_payload(
 
 
 class FoundryTacticalClient:
-    """Async Microsoft Foundry client using Entra ID Managed Identity and structured JSON outputs."""
+    """Async Microsoft Foundry client using a single long-lived Entra ID credential and OpenAI client."""
 
     def __init__(
         self,
@@ -63,6 +64,10 @@ class FoundryTacticalClient:
         self._embed_deployment = embed_deployment.strip()
         self._timeout_sec = timeout_sec
         self._fallback: TacticalLLM = fallback or DeterministicLLM()
+        self._init_lock = asyncio.Lock()
+        self._credential: DefaultAzureCredential | None = None
+        self._project_client: AIProjectClient | None = None
+        self._oai_client: AsyncOpenAI | None = None
 
     @property
     def model_name(self) -> str:
@@ -76,24 +81,64 @@ class FoundryTacticalClient:
     def embed_deployment(self) -> str:
         return self._embed_deployment
 
+    async def _get_openai_client(self) -> AsyncOpenAI:
+        if self._oai_client is not None:
+            return self._oai_client
+        async with self._init_lock:
+            if self._oai_client is not None:
+                return self._oai_client
+            credential = DefaultAzureCredential()
+            try:
+                project_client = AIProjectClient(
+                    endpoint=self._project_endpoint, credential=credential
+                )
+                oai_or_coro = project_client.get_openai_client()
+                oai_client = (
+                    await oai_or_coro if inspect.isawaitable(oai_or_coro) else oai_or_coro
+                )
+            except BaseException:
+                await credential.close()
+                raise
+            self._credential = credential
+            self._project_client = project_client
+            self._oai_client = oai_client
+            return oai_client
+
+    async def aclose(self) -> None:
+        async with self._init_lock:
+            oai_client, self._oai_client = self._oai_client, None
+            project_client, self._project_client = self._project_client, None
+            credential, self._credential = self._credential, None
+
+        for resource in (oai_client, project_client, credential):
+            if resource is not None and hasattr(resource, "close"):
+                try:
+                    res = resource.close()
+                    if inspect.isawaitable(res):
+                        await res
+                except Exception as exc:
+                    logger.debug("Error closing Foundry resource (%s): %s", type(exc).__name__, exc)
+
     async def embed(self, text: str) -> list[float]:
         async def _call() -> list[float]:
-            async with (
-                DefaultAzureCredential() as credential,
-                AIProjectClient(endpoint=self._project_endpoint, credential=credential) as project_client,
-                project_client.get_openai_client() as oai_client,
-            ):
-                resp = await oai_client.embeddings.create(
-                    model=self._embed_deployment,
-                    input=text,
-                )
-                return list(resp.data[0].embedding)
+            oai_client = await self._get_openai_client()
+            resp = await oai_client.embeddings.create(
+                model=self._embed_deployment,
+                input=text,
+            )
+            return list(resp.data[0].embedding)
 
         try:
             return await asyncio.wait_for(_call(), timeout=self._timeout_sec)
         except (TimeoutError, AzureError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
-            logger.warning("Foundry embed failed (%s); refusing deterministic vector fallback.", exc)
-            raise EmbeddingUnavailableError(f"Foundry embed unavailable: {exc}") from exc
+            logger.warning(
+                "Foundry embed failed (%s: %s); refusing deterministic vector fallback.",
+                type(exc).__name__,
+                exc,
+            )
+            raise EmbeddingUnavailableError(
+                f"Foundry embed unavailable ({type(exc).__name__}): {exc}"
+            ) from exc
 
     async def synthesize(
         self,
@@ -109,30 +154,30 @@ class FoundryTacticalClient:
         )
 
         async def _call() -> TacticalBriefing:
-            async with (
-                DefaultAzureCredential() as credential,
-                AIProjectClient(endpoint=self._project_endpoint, credential=credential) as project_client,
-                project_client.get_openai_client() as oai_client,
-            ):
-                completion = await oai_client.beta.chat.completions.parse(
-                    model=self._chat_deployment,
-                    messages=[
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": user_payload},
-                    ],
-                    response_format=TacticalBriefing,
-                    temperature=0.2,
-                    max_tokens=450,
-                )
-                parsed = completion.choices[0].message.parsed
-                if parsed is None:
-                    raise ValueError("Foundry returned empty structured completion")
-                return parsed.model_copy(update={"source_mode": "foundry_hybrid"})
+            oai_client = await self._get_openai_client()
+            completion = await oai_client.beta.chat.completions.parse(
+                model=self._chat_deployment,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_payload},
+                ],
+                response_format=TacticalBriefing,
+                temperature=0.2,
+                max_tokens=450,
+            )
+            parsed = completion.choices[0].message.parsed
+            if parsed is None:
+                raise ValueError("Foundry returned empty structured completion")
+            return parsed.model_copy(update={"source_mode": "foundry_hybrid"})
 
         try:
             return await asyncio.wait_for(_call(), timeout=self._timeout_sec)
         except (TimeoutError, AzureError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
-            logger.warning("Foundry synthesize failed (%s); falling back to DeterministicLLM.", exc)
+            logger.warning(
+                "Foundry synthesize failed (%s: %s); falling back to DeterministicLLM.",
+                type(exc).__name__,
+                exc,
+            )
             return await self._fallback.synthesize(
                 question=question,
                 exact_facts=exact_facts,
@@ -163,6 +208,9 @@ class OpenAITacticalClient:
     def model_name(self) -> str:
         return f"openai:{self._embed_model}"
 
+    async def aclose(self) -> None:
+        await self._client.close()
+
     async def embed(self, text: str) -> list[float]:
         try:
             resp = await self._client.embeddings.create(
@@ -171,8 +219,14 @@ class OpenAITacticalClient:
             )
             return list(resp.data[0].embedding)
         except (TimeoutError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
-            logger.warning("OpenAI embed failed (%s); refusing deterministic vector fallback.", exc)
-            raise EmbeddingUnavailableError(f"OpenAI embed unavailable: {exc}") from exc
+            logger.warning(
+                "OpenAI embed failed (%s: %s); refusing deterministic vector fallback.",
+                type(exc).__name__,
+                exc,
+            )
+            raise EmbeddingUnavailableError(
+                f"OpenAI embed unavailable ({type(exc).__name__}): {exc}"
+            ) from exc
 
     async def synthesize(
         self,
@@ -202,7 +256,11 @@ class OpenAITacticalClient:
                 raise ValueError("OpenAI returned empty structured completion")
             return parsed.model_copy(update={"source_mode": "openai_hybrid"})
         except (TimeoutError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
-            logger.warning("OpenAI synthesize failed (%s); falling back to DeterministicLLM.", exc)
+            logger.warning(
+                "OpenAI synthesize failed (%s: %s); falling back to DeterministicLLM.",
+                type(exc).__name__,
+                exc,
+            )
             return await self._fallback.synthesize(
                 question=question,
                 exact_facts=exact_facts,
@@ -212,26 +270,49 @@ class OpenAITacticalClient:
             )
 
 
-def get_tactical_llm() -> TacticalLLM:
-    """Select FoundryTacticalClient (if FOUNDRY_PROJECT_ENDPOINT set), OpenAITacticalClient (if OPENAI_API_KEY set), or DeterministicLLM."""
-    timeout_sec = float(os.getenv("FOUNDRY_TIMEOUT_SEC", "15.0"))
+_CACHED_LLM: TacticalLLM | None = None
+_CACHED_KEY: tuple[str, str, str, str, float] | None = None
 
+
+def get_tactical_llm() -> TacticalLLM:
+    """Return a cached TacticalLLM instance keyed by active environment configuration."""
+    global _CACHED_LLM, _CACHED_KEY
+    timeout_sec = float(os.getenv("FOUNDRY_TIMEOUT_SEC", "15.0"))
     endpoint = os.getenv("FOUNDRY_PROJECT_ENDPOINT", "").strip()
+    chat_dep = os.getenv("FOUNDRY_CHAT_DEPLOYMENT", "gpt-4o-mini").strip()
+    embed_dep = os.getenv("FOUNDRY_EMBED_DEPLOYMENT", "text-embedding-3-small").strip()
+    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+
+    key = (endpoint, chat_dep, embed_dep, openai_key, timeout_sec)
+    if _CACHED_LLM is not None and _CACHED_KEY == key:
+        return _CACHED_LLM
+
     if endpoint:
-        return FoundryTacticalClient(
+        llm: TacticalLLM = FoundryTacticalClient(
             project_endpoint=endpoint,
-            chat_deployment=os.getenv("FOUNDRY_CHAT_DEPLOYMENT", "gpt-4o-mini"),
-            embed_deployment=os.getenv("FOUNDRY_EMBED_DEPLOYMENT", "text-embedding-3-small"),
+            chat_deployment=chat_dep,
+            embed_deployment=embed_dep,
             timeout_sec=timeout_sec,
         )
-
-    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if openai_key:
-        return OpenAITacticalClient(
+    elif openai_key:
+        llm = OpenAITacticalClient(
             api_key=openai_key,
             chat_model=os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini"),
             embed_model=os.getenv("OPENAI_EMBED_MODEL", "text-embedding-3-small"),
             timeout_sec=timeout_sec,
         )
+    else:
+        llm = DeterministicLLM()
 
-    return DeterministicLLM()
+    _CACHED_LLM = llm
+    _CACHED_KEY = key
+    return llm
+
+
+async def close_tactical_llm() -> None:
+    """Close any cached remote LLM client and Entra ID credential at application shutdown."""
+    global _CACHED_LLM, _CACHED_KEY
+    llm, _CACHED_LLM = _CACHED_LLM, None
+    _CACHED_KEY = None
+    if llm is not None and hasattr(llm, "aclose"):
+        await llm.aclose()
