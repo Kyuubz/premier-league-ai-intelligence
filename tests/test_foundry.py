@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import select
 
-from src.agent.foundry_client import FoundryTacticalClient, get_tactical_llm
+from src.agent.foundry_client import FoundryTacticalClient, close_tactical_llm, get_tactical_llm
 from src.agent.llm_seam import (
     DeterministicLLM,
     EmbeddingUnavailableError,
@@ -27,6 +28,7 @@ def test_factory(monkeypatch):
     assert isinstance(get_tactical_llm(), DeterministicLLM)
 
     from src.agent.foundry_client import OpenAITacticalClient
+
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
     assert isinstance(get_tactical_llm(), OpenAITacticalClient)
 
@@ -37,10 +39,12 @@ def test_factory(monkeypatch):
     assert isinstance(client, FoundryTacticalClient)
     assert client.model_name == "foundry:text-embedding-3-small"
     assert client.chat_deployment == "gpt-4.1-mini"
+    # Subsequent calls with identical env return the same cached instance
+    assert get_tactical_llm() is client
 
 
 @pytest.mark.asyncio
-async def test_fallback(throwaway_session_factory):
+async def test_fallback(throwaway_session_factory, caplog):
     briefing = TacticalBriefing(
         headline="Croatia 1-0 France",
         attacker_thesis="Half-space overload unlocked central shot.",
@@ -49,6 +53,7 @@ async def test_fallback(throwaway_session_factory):
         source_mode="foundry_hybrid",
     )
     mock_oai = MagicMock()
+    mock_oai.close = AsyncMock()
     mock_oai.embeddings.create = AsyncMock(
         return_value=SimpleNamespace(data=[SimpleNamespace(embedding=[0.25] * 1536)])
     )
@@ -56,19 +61,12 @@ async def test_fallback(throwaway_session_factory):
         return_value=SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(parsed=briefing))])
     )
 
-    mock_oai_cm = AsyncMock()
-    mock_oai_cm.__aenter__.return_value = mock_oai
-    mock_oai_cm.__aexit__.return_value = None
-
     mock_proj = MagicMock()
-    mock_proj.get_openai_client.return_value = mock_oai_cm
-    mock_proj_cm = AsyncMock()
-    mock_proj_cm.__aenter__.return_value = mock_proj
-    mock_proj_cm.__aexit__.return_value = None
+    mock_proj.get_openai_client = AsyncMock(return_value=mock_oai)
+    mock_proj.close = AsyncMock()
 
-    mock_cred_cm = AsyncMock()
-    mock_cred_cm.__aenter__.return_value = MagicMock()
-    mock_cred_cm.__aexit__.return_value = None
+    mock_cred = MagicMock()
+    mock_cred.close = AsyncMock()
 
     client = FoundryTacticalClient(
         project_endpoint="https://demo.services.ai.azure.com/api/projects/p1",
@@ -76,8 +74,8 @@ async def test_fallback(throwaway_session_factory):
     )
 
     with (
-        patch("src.agent.foundry_client.DefaultAzureCredential", return_value=mock_cred_cm),
-        patch("src.agent.foundry_client.AIProjectClient", return_value=mock_proj_cm),
+        patch("src.agent.foundry_client.DefaultAzureCredential", return_value=mock_cred) as cred_cls,
+        patch("src.agent.foundry_client.AIProjectClient", return_value=mock_proj) as proj_cls,
     ):
         vec = await client.embed("Test tactical query")
         assert len(vec) == 1536
@@ -93,12 +91,30 @@ async def test_fallback(throwaway_session_factory):
         assert res.source_mode == "foundry_hybrid"
         assert "Croatia 1-0 France" in res.verdict_text
 
-    # Simulate Foundry outage: embed() raises EmbeddingUnavailableError and synthesize() falls back
-    with patch("src.agent.foundry_client.DefaultAzureCredential", side_effect=RuntimeError("AAD unreachable")):
-        with pytest.raises(EmbeddingUnavailableError):
-            await client.embed("Fallback query")
+        # Credential and OpenAI client are created once and reused across embed + synthesize
+        assert cred_cls.call_count == 1
+        assert proj_cls.call_count == 1
+        assert mock_proj.get_openai_client.await_count == 1
 
-        fb_res = await client.synthesize(
+    await client.aclose()
+    assert mock_oai.close.await_count == 1
+    assert mock_proj.close.await_count == 1
+    assert mock_cred.close.await_count == 1
+
+    # Simulate Foundry outage before init: logs exception type and falls back
+    failing_client = FoundryTacticalClient(
+        project_endpoint="https://demo.services.ai.azure.com/api/projects/p1",
+        timeout_sec=5.0,
+    )
+    with (
+        caplog.at_level(logging.WARNING),
+        patch("src.agent.foundry_client.DefaultAzureCredential", side_effect=RuntimeError("AAD unreachable")),
+    ):
+        with pytest.raises(EmbeddingUnavailableError) as exc_info:
+            await failing_client.embed("Fallback query")
+        assert "RuntimeError" in str(exc_info.value)
+
+        fb_res = await failing_client.synthesize(
             question="Analyze match",
             exact_facts={
                 "scoreline": "Croatia 1-0 France",
@@ -112,6 +128,7 @@ async def test_fallback(throwaway_session_factory):
             defender_notes="D",
         )
         assert fb_res.source_mode == "deterministic_grounded"
+        assert "RuntimeError" in caplog.text
 
     # Graph must skip vector retrieval and persistence when embed() fails, even if chat succeeds
     match_id = "test_embed_fallback_skip"
@@ -131,7 +148,6 @@ async def test_fallback(throwaway_session_factory):
             home_team="Croatia",
             away_team="France",
         )
-        # Seed an existing vector row that should NOT be retrieved when embed() fails
         await save_tactical_summary(
             s,
             match_id=match_id,
@@ -152,13 +168,17 @@ async def test_fallback(throwaway_session_factory):
     )
     mock_oai.embeddings.create = AsyncMock(side_effect=RuntimeError("Embedding deployment down"))
 
+    graph_client = FoundryTacticalClient(
+        project_endpoint="https://demo.services.ai.azure.com/api/projects/p1",
+        timeout_sec=5.0,
+    )
     with (
-        patch("src.agent.foundry_client.DefaultAzureCredential", return_value=mock_cred_cm),
-        patch("src.agent.foundry_client.AIProjectClient", return_value=mock_proj_cm),
+        patch("src.agent.foundry_client.DefaultAzureCredential", return_value=mock_cred),
+        patch("src.agent.foundry_client.AIProjectClient", return_value=mock_proj),
     ):
         async with throwaway_session_factory() as s:
             out = await generate_and_persist_tactical_brief(
-                s, match_id=match_id, question="Analyze goal", llm=client
+                s, match_id=match_id, question="Analyze goal", llm=graph_client
             )
             assert out["similar_moments"] == []
             assert out["source_mode"] == "foundry_hybrid"
@@ -166,9 +186,10 @@ async def test_fallback(throwaway_session_factory):
             rows = (
                 await s.execute(select(TacticalSummaryRecord).where(TacticalSummaryRecord.match_id == match_id))
             ).scalars().all()
-            # Only the pre-seeded row exists; failed-embedding vector was NOT persisted
             assert len(rows) == 1
             assert rows[0].trigger_event_id == "evt_fb_seed"
+    await graph_client.aclose()
+    await close_tactical_llm()
 
 
 @pytest.mark.asyncio
@@ -209,7 +230,6 @@ async def test_isolation(throwaway_session_factory):
         assert len(foundry_rows) == 1
         assert foundry_rows[0].verdict_text == "Foundry summary"
 
-    # Running with DeterministicLLM (fallback mode) must NOT persist new vectors
     async with throwaway_session_factory() as s:
         await ingest_event_idempotent(
             s,
@@ -218,7 +238,7 @@ async def test_isolation(throwaway_session_factory):
                 "match_id": match_id,
                 "event_type": "GOAL",
                 "team_name": "Croatia",
-                "player_name": "Luka Modrić",
+                "player_name": "Luka Modri?",
                 "match_clock_sec": 30.0,
                 "start_x": 110.0,
                 "start_y": 40.0,

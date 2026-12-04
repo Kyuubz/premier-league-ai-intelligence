@@ -13,7 +13,7 @@ from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapProp
 from sqlalchemy import desc, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.agent.foundry_client import get_tactical_llm
+from src.agent.foundry_client import close_tactical_llm, get_tactical_llm
 from src.agent.tactical_graph import generate_and_persist_tactical_brief
 from src.config import ensure_env_loaded
 from src.db.models import MatchEventRecord, MatchStateSnapshot, TacticalSummaryRecord
@@ -24,7 +24,11 @@ from src.observability.telemetry import init_telemetry, traced_stage
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     ensure_env_loaded()
-    yield
+    get_tactical_llm()
+    try:
+        yield
+    finally:
+        await close_tactical_llm()
 
 
 init_telemetry()
