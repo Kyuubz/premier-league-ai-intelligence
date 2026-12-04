@@ -175,7 +175,7 @@ async def stream_tactical_brief(
 ) -> StreamingResponse:
     with traced_stage("rag.generate_tactical_brief", {"match.id": match_id}):
         result = await generate_and_persist_tactical_brief(
-            session, match_id=match_id, question=question, llm=get_tactical_llm()
+            session, match_id=match_id, question=question, llm=get_tactical_llm(), persist=False
         )
 
     async def event_generator() -> AsyncGenerator[str, None]:

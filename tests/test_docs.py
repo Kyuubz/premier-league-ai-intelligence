@@ -43,7 +43,8 @@ async def test_otel(throwaway_session_factory):
     finally:
         app.dependency_overrides.clear()
 
-def test_no_bom_or_mojibake():
+
+def test_clean_utf8():
     for folder in ("src", "tests", "scripts", "evals", "docs", ".github", "infra"):
         root = Path(folder)
         if not root.exists():
@@ -53,5 +54,16 @@ def test_no_bom_or_mojibake():
                 raw = f.read_bytes()
                 assert not raw.startswith(b"\xef\xbb\xbf"), f"UTF-8 BOM found in {f}"
                 txt = raw.decode("utf-8")
-                for marker in ("\ufffd", "\u00c3\u00bc", "\u00c3\u00a9", "\u00e2\u20ac\u201d", "\u00e2\u20ac\u201c"):
+                for marker in ("\ufffd", "\u00c3\u00bc", "\u00c3\u00a9", "\u00e2\u20ac\u2014", "\u00e2\u20ac\u2013"):
                     assert marker not in txt, f"Mojibake {marker!r} found in {f}"
+
+
+def test_readme_claims():
+    readme = Path("README.md").read_text(encoding="utf-8")
+    assert "OPENAI_API_KEY" not in readme
+    assert "TTFT" not in readme
+    assert "optional Foundry path with a deterministic fallback" in readme
+    assert "event share" in readme.lower()
+    assert "lenses" in readme.lower()
+    assert "## Implemented vs. Planned" in readme
+    assert not Path("evals/results.json").exists()
