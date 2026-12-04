@@ -12,7 +12,7 @@ from tests.test_worker import _StubFoundryLLM
 
 
 @pytest.mark.asyncio
-async def test_e2e_smoke(throwaway_session_factory):
+async def test_smoke(throwaway_session_factory):
     match_id = "smoke_arsenal_chelsea"
     broker = InMemorySessionBroker()
     worker = MatchSessionWorker(

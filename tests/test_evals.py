@@ -15,7 +15,7 @@ async def test_eval_suite(throwaway_session_factory):
     assert report.prompt_version.startswith("v")
     assert report.passed is True
 
-def test_eval_seeding_honours_teams_and_scores():
+def test_eval_seeding():
     from evals.run_eval import _build_40_scenarios
 
     scenarios = _build_40_scenarios()
@@ -34,7 +34,7 @@ def test_eval_seeding_honours_teams_and_scores():
 
 
 @pytest.mark.asyncio
-async def test_eval_live_gate_requires_real_llm(throwaway_session_factory):
+async def test_live_gate(throwaway_session_factory):
     # Running mode="live" with DeterministicLLM produces real_llm_rate == 0.0 and must fail gate
     report = await run_evaluation(
         throwaway_session_factory, llm=DeterministicLLM(), mode="live"
