@@ -259,7 +259,7 @@ async def test_isolation(throwaway_session_factory):
         app.dependency_overrides.clear()
 
 
-def test_spike_v1_url_derivation():
+def test_url_derivation():
     from scripts.spike_foundry import derive_openai_v1_base_url
 
     url = derive_openai_v1_base_url(

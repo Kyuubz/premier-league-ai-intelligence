@@ -123,7 +123,7 @@ async def test_stats_counters(throwaway_session_factory):
 
 
 @pytest.mark.asyncio
-async def test_two_matches_shared_event_ids(throwaway_session_factory):
+async def test_shared_event_ids(throwaway_session_factory):
     from src.db.models import TacticalSummaryRecord
 
     shared_event_id = "evt_shared_001"

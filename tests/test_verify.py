@@ -130,7 +130,7 @@ async def test_retry_once(throwaway_session_factory):
     assert result["source_mode"] == "foundry_hybrid"
     assert "Spain 1-0 Germany" in result["verdict_text"]
 
-def test_verify_format_insensitive_and_rejects_ungrounded_numbers():
+def test_verify_claims():
     from src.agent.tactical_graph import _verify_claims_against_facts
 
     facts = {

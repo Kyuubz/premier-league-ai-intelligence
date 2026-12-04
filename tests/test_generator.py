@@ -150,7 +150,7 @@ def test_transitions():
             else:
                 assert curr["event_type"] == "THROW_IN"
 
-def test_missing_timestamp_rejected():
+def test_missing_timestamp():
     with pytest.raises(ValidationError):
         MatchEvent(
             event_id="evt-no-ts",
