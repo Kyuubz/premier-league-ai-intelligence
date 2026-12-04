@@ -309,7 +309,7 @@ async def generate_and_persist_tactical_brief(
     question: str = "Provide live tactical analysis",
     llm: TacticalLLM | None = None,
 ) -> dict[str, Any]:
-    from src.db.repository import save_tactical_summary
+    from src.db.repository import persist_latest_briefing, save_tactical_summary
 
     active_llm: TacticalLLM = llm or DeterministicLLM()
     graph = build_tactical_graph(db_session, llm=active_llm)
@@ -333,23 +333,19 @@ async def generate_and_persist_tactical_brief(
     }
 
     if verdict_text:
-        snap = (
-            await db_session.execute(
-                select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id)
-            )
-        ).scalar_one_or_none()
-        if snap is not None:
-            updated_stats = dict(snap.stats_json or {})
-            updated_stats["latest_briefing"] = {
+        await persist_latest_briefing(
+            db_session,
+            match_id=match_id,
+            briefing_payload={
                 "verdict_text": verdict_text,
                 "debate": debate,
                 "source_mode": source_mode,
                 "trigger_event_id": str(latest.get("event_id", "latest")),
                 "trigger_event_type": str(latest.get("event_type", "SNAPSHOT")),
                 "match_clock_sec": float(latest.get("match_clock_sec", 0.0)),
-            }
-            snap.stats_json = updated_stats
-        await db_session.commit()
+            },
+            verified_event_count=int(facts.get("verified_event_count", 0)),
+        )
 
     if (
         facts.get("verified_event_count", 0) > 0

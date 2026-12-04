@@ -61,15 +61,17 @@ class MatchSessionWorker:
         self.away_team = away_team
         self._llm = llm
         self._summary_tasks: set[asyncio.Task[None]] = set()
+        self._match_brief_locks: dict[str, asyncio.Lock] = {}
 
     def _parse_and_validate(self, raw_body: str) -> MatchEvent:
         return MatchEvent.model_validate_json(raw_body)
 
     async def _summarize_high_impact_event(self, match_id: str, event_type: str) -> None:
+        lock = self._match_brief_locks.setdefault(match_id, asyncio.Lock())
         active_llm = self._llm or get_tactical_llm()
         question = f"Analyze tactical impact of latest {event_type} in match {match_id}."
         try:
-            async with self.session_factory() as fresh_session:
+            async with lock, self.session_factory() as fresh_session:
                 await generate_and_persist_tactical_brief(
                     fresh_session,
                     match_id=match_id,

@@ -185,3 +185,43 @@ async def find_similar_tactical_moments(
     stmt = stmt.limit(limit)
     result = await session.execute(stmt)
     return list(result.scalars().all())
+
+
+async def persist_latest_briefing(
+    session: AsyncSession,
+    *,
+    match_id: str,
+    briefing_payload: dict[str, Any],
+    verified_event_count: int,
+) -> bool:
+    """
+    Atomically updates stats_json['latest_briefing'] under a row lock without
+    clobbering concurrent score/event_count mutations, and rejects stale briefings
+    generated from an earlier event_count snapshot.
+    """
+    if session.in_transaction():
+        await session.commit()
+    async with session.begin():
+        snap = (
+            await session.execute(
+                select(MatchStateSnapshot)
+                .where(MatchStateSnapshot.match_id == match_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if snap is None:
+            return False
+
+        current_stats = dict(snap.stats_json or {})
+        existing = current_stats.get("latest_briefing")
+        if isinstance(existing, dict):
+            prev_count = int(existing.get("verified_event_count", -1))
+            if verified_event_count < prev_count:
+                return False
+
+        current_stats["latest_briefing"] = {
+            **briefing_payload,
+            "verified_event_count": verified_event_count,
+        }
+        snap.stats_json = current_stats
+    return True
