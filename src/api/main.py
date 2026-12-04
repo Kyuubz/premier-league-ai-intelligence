@@ -1,12 +1,14 @@
 import asyncio
-import json
-import time
+from collections import OrderedDict, deque
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+import json
+import os
 from pathlib import Path
+import time
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
@@ -19,6 +21,120 @@ from src.config import ensure_env_loaded
 from src.db.models import MatchEventRecord, MatchStateSnapshot, TacticalSummaryRecord
 from src.db.session import AsyncSessionLocal
 from src.observability.telemetry import init_telemetry, traced_stage
+
+DEFAULT_STREAM_QUESTION = "Summarize tactical momentum and verified scoreline"
+_STREAM_CACHE_MAX_ENTRIES = 256
+_STREAM_CACHE: OrderedDict[tuple[str, int, str], tuple[float, dict[str, Any]]] = OrderedDict()
+_RATE_LIMIT_BUCKETS: dict[str, deque[float]] = {}
+
+
+def reset_stream_guards() -> None:
+    """Clear in-memory stream response cache and rate-limit buckets (used in tests)."""
+    _STREAM_CACHE.clear()
+    _RATE_LIMIT_BUCKETS.clear()
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _enforce_stream_rate_limit(request: Request) -> None:
+    limit = int(os.getenv("STREAM_RATE_LIMIT_PER_MIN", "20"))
+    if limit <= 0:
+        return
+    window_sec = 60.0
+    now = time.monotonic()
+    key = _client_ip(request)
+    bucket = _RATE_LIMIT_BUCKETS.setdefault(key, deque())
+    while bucket and (now - bucket[0]) >= window_sec:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        retry_after = max(1, int(window_sec - (now - bucket[0])))
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded for tactical stream endpoint.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    bucket.append(now)
+
+
+def _get_cached_stream_result(cache_key: tuple[str, int, str]) -> dict[str, Any] | None:
+    ttl_sec = float(os.getenv("STREAM_CACHE_TTL_SEC", "30.0"))
+    if ttl_sec <= 0:
+        return None
+    entry = _STREAM_CACHE.get(cache_key)
+    if entry is None:
+        return None
+    expires_at, payload = entry
+    if time.monotonic() >= expires_at:
+        _STREAM_CACHE.pop(cache_key, None)
+        return None
+    _STREAM_CACHE.move_to_end(cache_key)
+    return payload
+
+
+def _set_cached_stream_result(cache_key: tuple[str, int, str], payload: dict[str, Any]) -> None:
+    ttl_sec = float(os.getenv("STREAM_CACHE_TTL_SEC", "30.0"))
+    if ttl_sec <= 0:
+        return
+    _STREAM_CACHE[cache_key] = (time.monotonic() + ttl_sec, payload)
+    _STREAM_CACHE.move_to_end(cache_key)
+    while len(_STREAM_CACHE) > _STREAM_CACHE_MAX_ENTRIES:
+        _STREAM_CACHE.popitem(last=False)
+
+
+async def _load_worker_briefing_if_current(
+    session: AsyncSession, match_id: str
+) -> tuple[int, dict[str, Any] | None]:
+    snap = (
+        await session.execute(
+            select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id)
+        )
+    ).scalar_one_or_none()
+    if snap is None:
+        return 0, None
+
+    raw_stats = snap.stats_json or {}
+    latest_briefing = (
+        raw_stats.get("latest_briefing")
+        if isinstance(raw_stats.get("latest_briefing"), dict)
+        else None
+    )
+    if (
+        latest_briefing
+        and int(latest_briefing.get("verified_event_count", -1)) == snap.event_count
+        and latest_briefing.get("verdict_text")
+    ):
+        home_stats = raw_stats.get(snap.home_team, {})
+        away_stats = raw_stats.get(snap.away_team, {})
+        total_poss = (
+            home_stats.get("possession_events", 0) + away_stats.get("possession_events", 0)
+        ) or 1
+        home_pct = round(100.0 * home_stats.get("possession_events", 0) / total_poss, 1)
+        away_pct = round(100.0 - home_pct, 1)
+        structured_json = {
+            "match_id": match_id,
+            "home_team": snap.home_team,
+            "away_team": snap.away_team,
+            "scoreline": f"{snap.home_team} {snap.home_score}-{snap.away_score} {snap.away_team}",
+            "home_score": snap.home_score,
+            "away_score": snap.away_score,
+            "verified_event_count": snap.event_count,
+            "home_possession_pct": home_pct,
+            "away_possession_pct": away_pct,
+            "debate": latest_briefing.get("debate", {}),
+            "source_mode": latest_briefing.get("source_mode", "worker_cached"),
+            "verification_passed": True,
+        }
+        return snap.event_count, {
+            "verdict_text": str(latest_briefing["verdict_text"]),
+            "structured_json": structured_json,
+        }
+
+    return snap.event_count, None
 
 
 @asynccontextmanager
@@ -155,7 +271,7 @@ async def get_live_match_state(
         "latest_debate": debate,
         "recent_events": [
             f"[{int(r.match_clock_sec // 60):02d}:{int(r.match_clock_sec % 60):02d}] "
-            f"{r.team_name} — {r.event_type} by {r.player_name}"
+            f"{r.team_name} ? {r.event_type} by {r.player_name}"
             + (f" ({r.outcome})" if r.outcome else "")
             for r in reversed(recent_rows)
         ],
@@ -171,16 +287,35 @@ async def get_live_match_state(
 
 @app.get("/api/v1/matches/{match_id}/stream")
 async def stream_tactical_brief(
+    request: Request,
     match_id: str,
     session: DbSession,
     question: Annotated[
         str, Query(description="Tactical question to ground against verified match facts")
-    ] = "Summarize tactical momentum and verified scoreline",
+    ] = DEFAULT_STREAM_QUESTION,
 ) -> StreamingResponse:
-    with traced_stage("rag.generate_tactical_brief", {"match.id": match_id}):
-        result = await generate_and_persist_tactical_brief(
-            session, match_id=match_id, question=question, llm=get_tactical_llm(), persist=False
-        )
+    _enforce_stream_rate_limit(request)
+
+    normalized_q = question.strip() or DEFAULT_STREAM_QUESTION
+    event_count, worker_result = await _load_worker_briefing_if_current(session, match_id)
+
+    if worker_result is not None and normalized_q == DEFAULT_STREAM_QUESTION:
+        result = worker_result
+    else:
+        cache_key = (match_id, event_count, normalized_q.lower())
+        cached = _get_cached_stream_result(cache_key)
+        if cached is not None:
+            result = cached
+        else:
+            with traced_stage("rag.generate_tactical_brief", {"match.id": match_id}):
+                result = await generate_and_persist_tactical_brief(
+                    session,
+                    match_id=match_id,
+                    question=normalized_q,
+                    llm=get_tactical_llm(),
+                    persist=False,
+                )
+            _set_cached_stream_result(cache_key, result)
 
     async def event_generator() -> AsyncGenerator[str, None]:
         meta_payload = json.dumps({"type": "facts", "data": result["structured_json"]})

@@ -194,3 +194,94 @@ async def test_api_state(throwaway_session_factory):
         assert "territory split" in data["latest_debate"]["defense"]
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_stream_guards_worker_cache_and_rate_limit(throwaway_session_factory, monkeypatch):
+    from unittest.mock import AsyncMock, patch
+
+    from src.api.main import reset_stream_guards
+    from src.db.repository import persist_latest_briefing
+
+    reset_stream_guards()
+    monkeypatch.setenv("STREAM_RATE_LIMIT_PER_MIN", "3")
+    monkeypatch.setenv("STREAM_CACHE_TTL_SEC", "60")
+
+    match_id = "test_stream_guard_match"
+    async with throwaway_session_factory() as s:
+        await ingest_event_idempotent(
+            s,
+            {
+                "event_id": "evt_guard_1",
+                "match_id": match_id,
+                "event_type": "GOAL",
+                "team_name": "Arsenal",
+                "player_name": "Bukayo Saka",
+                "match_clock_sec": 12.0,
+                "start_x": 110.0,
+                "start_y": 40.0,
+            },
+            home_team="Arsenal",
+            away_team="Chelsea",
+        )
+        await persist_latest_briefing(
+            s,
+            match_id=match_id,
+            briefing_payload={
+                "verdict_text": "Worker precomputed Arsenal 1-0 Chelsea summary.",
+                "debate": {"attack": "Overload", "defense": "Compact"},
+                "source_mode": "foundry_hybrid",
+            },
+            verified_event_count=1,
+        )
+
+    async def override_get_db():
+        async with throwaway_session_factory() as s:
+            yield s
+
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        with patch(
+            "src.api.main.generate_and_persist_tactical_brief",
+            new_callable=AsyncMock,
+        ) as mock_gen:
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                # 1. Default question serves worker-persisted briefing with zero LLM calls
+                def _sse_text(raw: str) -> str:
+                    evs = [json.loads(ln.removeprefix("data: ")) for ln in raw.splitlines() if ln.startswith("data: ")]
+                    return "".join(e["content"] for e in evs if e["type"] == "token")
+
+                r1 = await client.get(f"/api/v1/matches/{match_id}/stream")
+                assert r1.status_code == 200
+                assert "Worker precomputed Arsenal 1-0 Chelsea summary." in _sse_text(r1.text)
+                assert mock_gen.await_count == 0
+
+                # 2. Custom question runs once and is served from TTL cache on repeat
+                mock_gen.return_value = {
+                    "verdict_text": "Custom cached tactical answer.",
+                    "structured_json": {"scoreline": "Arsenal 1-0 Chelsea"},
+                }
+                r2 = await client.get(
+                    f"/api/v1/matches/{match_id}/stream",
+                    params={"question": "How is the right flank performing?"},
+                )
+                assert r2.status_code == 200
+                assert "Custom cached tactical answer." in _sse_text(r2.text)
+                assert mock_gen.await_count == 1
+
+                r3 = await client.get(
+                    f"/api/v1/matches/{match_id}/stream",
+                    params={"question": "How is the right flank performing?"},
+                )
+                assert r3.status_code == 200
+                assert "Custom cached tactical answer." in _sse_text(r3.text)
+                assert mock_gen.await_count == 1
+
+                # 3. Fourth request within 60s window hits 429 rate limit
+                r4 = await client.get(f"/api/v1/matches/{match_id}/stream")
+                assert r4.status_code == 429
+                assert "Retry-After" in r4.headers
+    finally:
+        app.dependency_overrides.clear()
+        reset_stream_guards()
