@@ -252,7 +252,7 @@ async def test_goal_trigger(throwaway_session_factory):
         assert rows[0].embedding_model == "foundry:text-embedding-3-small"
 
 @pytest.mark.asyncio
-async def test_red_card_worker(throwaway_session_factory):
+async def test_red_card(throwaway_session_factory):
     from src.db.models import MatchEventRecord, TacticalSummaryRecord
     from src.messaging.consumer import BrokerMessage, MatchSessionWorker
     from tests.test_fifo import InMemorySessionBroker
@@ -301,3 +301,76 @@ async def test_red_card_worker(throwaway_session_factory):
         ).scalars().all()
         assert len(summaries) == 1
         assert summaries[0].trigger_event_type == "RED_CARD"
+
+
+@pytest.mark.asyncio
+async def test_briefing_race(throwaway_session_factory):
+    from sqlalchemy import select
+
+    from src.db.models import MatchStateSnapshot
+    from src.db.repository import ingest_event_idempotent, persist_latest_briefing
+
+    match_id = "RACE-101"
+    async with throwaway_session_factory() as s1:
+        await ingest_event_idempotent(
+            s1,
+            {
+                "event_id": "evt-1",
+                "match_id": match_id,
+                "event_type": "GOAL",
+                "team_name": "Arsenal",
+                "player_name": "Saka",
+                "match_clock_sec": 600.0,
+                "start_x": 95.0,
+                "start_y": 40.0,
+                "outcome": "Goal",
+            },
+            home_team="Arsenal",
+            away_team="Chelsea",
+        )
+
+    # Simulate newer briefing (event_count=2) landing before older briefing (event_count=1)
+    async with throwaway_session_factory() as s2:
+        newer_ok = await persist_latest_briefing(
+            s2,
+            match_id=match_id,
+            briefing_payload={"verdict_text": "Arsenal 2-0 Chelsea newer brief"},
+            verified_event_count=2,
+        )
+        assert newer_ok is True
+
+    async with throwaway_session_factory() as s3:
+        stale_ok = await persist_latest_briefing(
+            s3,
+            match_id=match_id,
+            briefing_payload={"verdict_text": "Arsenal 1-0 Chelsea stale brief"},
+            verified_event_count=1,
+        )
+        assert stale_ok is False
+
+    # Concurrent score update must not be overwritten by briefing persistence
+    async with throwaway_session_factory() as s4:
+        await ingest_event_idempotent(
+            s4,
+            {
+                "event_id": "evt-2",
+                "match_id": match_id,
+                "event_type": "GOAL",
+                "team_name": "Arsenal",
+                "player_name": "Odegaard",
+                "match_clock_sec": 720.0,
+                "start_x": 92.0,
+                "start_y": 38.0,
+                "outcome": "Goal",
+            },
+            home_team="Arsenal",
+            away_team="Chelsea",
+        )
+
+    async with throwaway_session_factory() as s5:
+        snap = (
+            await s5.execute(select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id))
+        ).scalar_one()
+        assert snap.home_score == 2
+        assert snap.event_count == 2
+        assert snap.stats_json["latest_briefing"]["verdict_text"] == "Arsenal 2-0 Chelsea newer brief"

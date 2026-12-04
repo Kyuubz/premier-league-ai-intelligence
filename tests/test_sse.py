@@ -9,7 +9,8 @@ from src.db.repository import ingest_event_idempotent
 
 
 @pytest.mark.asyncio
-async def test_stream(throwaway_session_factory):
+async def test_stream(throwaway_session_factory, monkeypatch):
+    monkeypatch.delenv('FOUNDRY_PROJECT_ENDPOINT', raising=False)
     match_id = "test_rag_sse_8658"
 
     async def override_get_db():
@@ -105,7 +106,7 @@ async def test_ordering(throwaway_session_factory):
     assert "Mario Mandžukić" in state["verdict_text"]
 
 @pytest.mark.asyncio
-async def test_api_state_stats_possession_and_debate(throwaway_session_factory):
+async def test_api_state(throwaway_session_factory):
     from src.agent.tactical_graph import generate_and_persist_tactical_brief
 
     match_id = "test_api_state_full"
