@@ -172,7 +172,7 @@ async def test_api_state(throwaway_session_factory):
             data = resp.json()
 
         assert data["score"] == {"Arsenal": 1, "Chelsea": 0}
-        assert data["possession_pct"] == {"Arsenal": 75, "Chelsea": 25}
+        assert data["event_share_pct"] == {"Arsenal": 75, "Chelsea": 25}
         assert data["stats"]["Arsenal"] == {
             "possession_events": 3,
             "passes": 1,

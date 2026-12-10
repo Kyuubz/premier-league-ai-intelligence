@@ -102,6 +102,12 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 seeded_goal_count += 1
             events.append(validated.model_dump(mode="json"))
 
+        home_goals = sum(
+            1 for e in events if e["event_type"] == "GOAL" and e["team_name"] == home
+        )
+        away_goals = sum(
+            1 for e in events if e["event_type"] == "GOAL" and e["team_name"] == away
+        )
         scenarios.append(
             {
                 "case_id": f"seeded_{seed}_{home.lower()}_{away.lower()}",
@@ -109,6 +115,7 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
                 "match_id": match_id,
                 "home_team": home,
                 "away_team": away,
+                "expected_score": {"home": home_goals, "away": away_goals},
                 "events": events,
                 "question": QUESTIONS[idx % len(QUESTIONS)],
             }
@@ -346,6 +353,14 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
         adv["events"] = [
             MatchEvent.model_validate(ev).model_dump(mode="json") for ev in adv["events"]
         ]
+        adv["expected_score"] = {
+            "home": sum(
+                1 for e in adv["events"] if e["event_type"] == "GOAL" and e["team_name"] == adv["home_team"]
+            ),
+            "away": sum(
+                1 for e in adv["events"] if e["event_type"] == "GOAL" and e["team_name"] == adv["away_team"]
+            ),
+        }
 
     return scenarios + adversarial
 
@@ -398,6 +413,13 @@ async def run_evaluation(
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
         facts = state["exact_facts"]
+        expected = item["expected_score"]
+        assert int(facts["home_score"]) == expected["home"], (
+            f"{item['case_id']}: expected home_score={expected['home']}, got {facts['home_score']}"
+        )
+        assert int(facts["away_score"]) == expected["away"], (
+            f"{item['case_id']}: expected away_score={expected['away']}, got {facts['away_score']}"
+        )
         verdict = state.get("verdict_text", "")
         source_mode = str(state.get("source_mode", "deterministic_grounded"))
         fact_exact = _verify_claims_against_facts(

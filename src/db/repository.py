@@ -16,6 +16,16 @@ def compute_payload_sha256(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def compute_event_share(home_events: int, away_events: int) -> tuple[float, float]:
+    """Compute (home_event_share_pct, away_event_share_pct) rounded to 1 decimal place."""
+    total = home_events + away_events
+    if total <= 0:
+        return 50.0, 50.0
+    home_pct = round(100.0 * home_events / total, 1)
+    away_pct = round(100.0 - home_pct, 1)
+    return home_pct, away_pct
+
+
 def _empty_team_stats() -> dict[str, int]:
     return {
         "possession_events": 0,

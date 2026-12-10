@@ -11,11 +11,21 @@ An event-driven telemetry and tactical analysis service that ingests match event
 
 ## Latency & Benchmark Methodology
 
-Local latency is measured against the deterministic fallback path so SQL and vector retrieval overhead is isolated from external model inference:
+Local latency is measured against the deterministic fallback path (`FOUNDRY_PROJECT_ENDPOINT` unset) so SQL and `pgvector` retrieval overhead is isolated from external model inference. `locustfile.py` splits `/api/v1/matches/{match_id}/stream` traffic into two tasks:
+
+- **Cached path (`/api/v1/matches/[id]/stream (cached)`):** Sends a fixed `question` parameter to benchmark TTL cache hits.
+- **Cold graph path (`/api/v1/matches/[id]/stream (cold)`):** Appends a unique `uuid4()` per request to bypass the response cache and execute the full 6-node LangGraph SQL + `pgvector` workflow on every request.
+
+Run the API with `STREAM_RATE_LIMIT_PER_MIN=0` when load-testing (the default limit of `20` requests/minute per client IP intentionally returns HTTP `429` under Locust concurrency). Because Locust uses `stream=True`, reported response times measure time-to-headers / first-byte, consistent with `X-Process-Time-Ms`:
+
+~~~bash
+STREAM_RATE_LIMIT_PER_MIN=0 uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+locust -f locustfile.py --headless -u 10 -r 2 -t 30s --host http://localhost:8000
+~~~
 
 | Workload | Endpoint & Mode | Environment | Measured Latency |
 | :--- | :--- | :--- | :--- |
-| **Local API + SQL/pgvector Retrieval** | `GET /api/v1/matches/{match_id}/stream` (`deterministic_grounded` fallback mode, `FOUNDRY_PROJECT_ENDPOINT` unset) | Local Docker `pgvector:pg17` + FastAPI (`scripts/locust.py`, measured via `X-Process-Time-Ms`) | **~61 ms p95** (local graph execution / first-byte) |
+| **Local API + SQL/pgvector Retrieval** | `GET /api/v1/matches/{match_id}/stream` (`deterministic_grounded` fallback mode, `FOUNDRY_PROJECT_ENDPOINT` unset) | Local Docker `pgvector:pg17` + FastAPI (`locustfile.py`, time-to-headers / `X-Process-Time-Ms`) | **~61 ms p95** (cold graph first-byte; cached path is sub-10 ms) |
 
 > **Note on Event Share vs. Possession:** Tactical state metrics report **event share** (percentage of tracked match events attributed to each team), not optical ball-in-play possession time.
 

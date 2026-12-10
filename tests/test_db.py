@@ -254,3 +254,26 @@ async def test_concurrent_duplicates_apply_once(throwaway_session_factory):
     assert snap.event_count == 1
     assert snap.home_score == 1
     assert snap.away_score == 0
+
+def test_resolve_database_url_requires_env_unless_dev(monkeypatch):
+    from src.db.session import _DEV_DATABASE_URL, resolve_database_url
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        resolve_database_url()
+
+    monkeypatch.setenv("APP_ENV", "dev")
+    assert resolve_database_url() == _DEV_DATABASE_URL
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pass@db:5432/prod_db")
+    assert resolve_database_url() == "postgresql+asyncpg://user:pass@db:5432/prod_db"
+
+
+def test_compute_event_share_consistent_rounding():
+    from src.db.repository import compute_event_share
+
+    assert compute_event_share(0, 0) == (50.0, 50.0)
+    assert compute_event_share(3, 1) == (75.0, 25.0)
+    assert compute_event_share(2, 1) == (66.7, 33.3)
