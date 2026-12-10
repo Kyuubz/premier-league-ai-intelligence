@@ -4,11 +4,12 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import json
 import os
+import secrets
 from pathlib import Path
 import time
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
@@ -25,7 +26,8 @@ from src.observability.telemetry import init_telemetry, traced_stage
 DEFAULT_STREAM_QUESTION = "Summarize tactical momentum and verified scoreline"
 _STREAM_CACHE_MAX_ENTRIES = 256
 _STREAM_CACHE: OrderedDict[tuple[str, int, str], tuple[float, dict[str, Any]]] = OrderedDict()
-_RATE_LIMIT_BUCKETS: dict[str, deque[float]] = {}
+_RATE_LIMIT_MAX_BUCKETS = 4096
+_RATE_LIMIT_BUCKETS: OrderedDict[str, deque[float]] = OrderedDict()
 
 
 def reset_stream_guards() -> None:
@@ -37,7 +39,10 @@ def reset_stream_guards() -> None:
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "").strip()
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            hops = max(1, int(os.getenv("TRUSTED_PROXY_HOPS", "1")))
+            return parts[-hops] if len(parts) >= hops else parts[0]
     return request.client.host if request.client else "unknown"
 
 
@@ -47,10 +52,24 @@ def _enforce_stream_rate_limit(request: Request) -> None:
         return
     window_sec = 60.0
     now = time.monotonic()
+    # Prune expired timestamps and delete empty buckets
+    for ip_key in list(_RATE_LIMIT_BUCKETS.keys()):
+        b = _RATE_LIMIT_BUCKETS[ip_key]
+        while b and (now - b[0]) >= window_sec:
+            b.popleft()
+        if not b:
+            del _RATE_LIMIT_BUCKETS[ip_key]
+
     key = _client_ip(request)
-    bucket = _RATE_LIMIT_BUCKETS.setdefault(key, deque())
-    while bucket and (now - bucket[0]) >= window_sec:
-        bucket.popleft()
+    bucket = _RATE_LIMIT_BUCKETS.get(key)
+    if bucket is None:
+        while len(_RATE_LIMIT_BUCKETS) >= _RATE_LIMIT_MAX_BUCKETS:
+            _RATE_LIMIT_BUCKETS.popitem(last=False)
+        bucket = deque()
+        _RATE_LIMIT_BUCKETS[key] = bucket
+    else:
+        _RATE_LIMIT_BUCKETS.move_to_end(key)
+
     if len(bucket) >= limit:
         retry_after = max(1, int(window_sec - (now - bucket[0])))
         raise HTTPException(
@@ -59,6 +78,16 @@ def _enforce_stream_rate_limit(request: Request) -> None:
             headers={"Retry-After": str(retry_after)},
         )
     bucket.append(now)
+
+
+def _require_stream_api_key(
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+) -> None:
+    expected = os.getenv("STREAM_API_KEY", "").strip()
+    if not expected:
+        return
+    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key.")
 
 
 def _get_cached_stream_result(cache_key: tuple[str, int, str]) -> dict[str, Any] | None:
@@ -285,13 +314,13 @@ async def get_live_match_state(
     }
 
 
-@app.get("/api/v1/matches/{match_id}/stream")
+@app.get("/api/v1/matches/{match_id}/stream", dependencies=[Depends(_require_stream_api_key)])
 async def stream_tactical_brief(
     request: Request,
     match_id: str,
     session: DbSession,
     question: Annotated[
-        str, Query(description="Tactical question to ground against verified match facts")
+        str, Query(max_length=200, description="Tactical question to ground against verified match facts")
     ] = DEFAULT_STREAM_QUESTION,
 ) -> StreamingResponse:
     _enforce_stream_rate_limit(request)

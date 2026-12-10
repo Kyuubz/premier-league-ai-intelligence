@@ -282,6 +282,35 @@ async def test_stream_guards_worker_cache_and_rate_limit(throwaway_session_facto
                 r4 = await client.get(f"/api/v1/matches/{match_id}/stream")
                 assert r4.status_code == 429
                 assert "Retry-After" in r4.headers
+                # 4. Spoofing leftmost X-Forwarded-For cannot bypass the rightmost proxy IP bucket
+                r_spoof1 = await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "10.0.0.1, 203.0.113.9"})
+                assert r_spoof1.status_code == 200
+                r_spoof2 = await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "10.0.0.2, 203.0.113.9"})
+                assert r_spoof2.status_code == 200
+                r_spoof3 = await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "10.0.0.3, 203.0.113.9"})
+                assert r_spoof3.status_code == 200
+                r_spoof4 = await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "10.0.0.4, 203.0.113.9"})
+                assert r_spoof4.status_code == 429
+                # 5. Question exceeding max_length=200 is rejected with 422
+                r_long = await client.get(f"/api/v1/matches/{match_id}/stream", params={"question": "x" * 201})
+                assert r_long.status_code == 422
+                # 6. X-API-Key enforced when STREAM_API_KEY is configured
+                monkeypatch.setenv("STREAM_API_KEY", "secret-tactical-key")
+                r_no_key = await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "198.51.100.1"})
+                assert r_no_key.status_code == 401
+                r_bad_key = await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "198.51.100.1", "X-API-Key": "wrong"})
+                assert r_bad_key.status_code == 401
+                r_ok_key = await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "198.51.100.1", "X-API-Key": "secret-tactical-key"})
+                assert r_ok_key.status_code == 200
+                # 7. Expired rate-limit buckets are pruned and dict size is capped
+                from src.api.main import _RATE_LIMIT_BUCKETS, _RATE_LIMIT_MAX_BUCKETS
+                from collections import deque
+                _RATE_LIMIT_BUCKETS["stale-ip"] = deque([0.0])
+                for i in range(_RATE_LIMIT_MAX_BUCKETS + 10):
+                    _RATE_LIMIT_BUCKETS[f"192.0.2.{i}"] = deque([9e12])
+                await client.get(f"/api/v1/matches/{match_id}/stream", headers={"X-Forwarded-For": "198.51.100.2", "X-API-Key": "secret-tactical-key"})
+                assert "stale-ip" not in _RATE_LIMIT_BUCKETS
+                assert len(_RATE_LIMIT_BUCKETS) <= _RATE_LIMIT_MAX_BUCKETS
     finally:
         app.dependency_overrides.clear()
         reset_stream_guards()
