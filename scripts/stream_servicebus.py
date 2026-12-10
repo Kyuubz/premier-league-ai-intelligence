@@ -71,8 +71,8 @@ async def stream_events(
             )
         worker = MatchSessionWorker(
             session_factory,
-            home_team=validated_events[0].home_team or "Home",
-            away_team=validated_events[0].away_team or "Away",
+            home_team=validated_events[0].home_team,
+            away_team=validated_events[0].away_team,
         )
         summary = await worker.drain_session(broker, batch_size=len(validated_events) + 5)
         print(f"[LOCAL] Drained {len(validated_events)} events for SYNTH-{match_id}: {summary}")

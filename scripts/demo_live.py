@@ -42,8 +42,8 @@ async def run_live_demo(match_id: int, num_events: int, delay: float, reset: boo
     broker = LocalSessionBroker()
     worker = MatchSessionWorker(
         AsyncSessionLocal,
-        home_team=events[0].home_team or "Home",
-        away_team=events[0].away_team or "Away",
+        home_team=events[0].home_team,
+        away_team=events[0].away_team,
     )
     llm = get_tactical_llm()
 
