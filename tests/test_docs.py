@@ -8,7 +8,12 @@ from src.api.main import app, get_db_session
 
 def test_docs():
     adrs = sorted(Path("docs/adr").glob("*.md"))
-    assert len(adrs) == 3
+    REQUIRED = ("## Status", "## Context", "## Decision", "## Consequences")
+    assert len(adrs) >= 4
+    for adr in adrs:
+        text = adr.read_text(encoding="utf-8")
+        for heading in REQUIRED:
+            assert heading in text, f"{adr.name} missing {heading}"
     readme = Path("README.md").read_text(encoding="utf-8")
     assert "pgvector" in readme
     assert "Service Bus" in readme

@@ -4,7 +4,7 @@
 Accepted
 
 ## Context
-Match state mutations (goals, cards, possession share) require single-writer concurrency per fixture, while independent matches must scale horizontally across workers. Additionally, malformed upstream telemetry payloads must be quarantined without stalling live match ingestion.
+Match state mutations (goals, cards, event share) require single-writer concurrency per fixture, while independent matches must scale horizontally across workers. Additionally, malformed upstream telemetry payloads must be quarantined without stalling live match ingestion.
 
 ## Decision
 Partition ingestion via Azure Service Bus FIFO Sessions (`session_id = match_id`) and enforce three-way per-message settlement:
