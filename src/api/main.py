@@ -271,7 +271,7 @@ async def get_live_match_state(
         "latest_debate": debate,
         "recent_events": [
             f"[{int(r.match_clock_sec // 60):02d}:{int(r.match_clock_sec % 60):02d}] "
-            f"{r.team_name} ? {r.event_type} by {r.player_name}"
+            f"{r.team_name} - {r.event_type} by {r.player_name}"
             + (f" ({r.outcome})" if r.outcome else "")
             for r in reversed(recent_rows)
         ],

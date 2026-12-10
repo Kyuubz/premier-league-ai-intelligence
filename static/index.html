@@ -458,11 +458,11 @@
         const st0 = s.stats[teams[0]] || {};
         const st1 = s.stats[teams[1]] || {};
         document.getElementById('stats-grid').innerHTML = `
-          <div class="stat-pill"><div class="stat-label">Shots</div><div class="stat-val">${st0.shots || 0} - ${st1.shots || 0}</div></div>
-          <div class="stat-pill"><div class="stat-label">On Target</div><div class="stat-val">${st0.shots_on_target || 0} - ${st1.shots_on_target || 0}</div></div>
-          <div class="stat-pill"><div class="stat-label">Passes</div><div class="stat-val">${st0.passes || 0} - ${st1.passes || 0}</div></div>
-          <div class="stat-pill"><div class="stat-label">Corners</div><div class="stat-val">${st0.corners || 0} - ${st1.corners || 0}</div></div>
-          <div class="stat-pill"><div class="stat-label">Fouls</div><div class="stat-val">${st0.fouls || 0} - ${st1.fouls || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">Shots</div><div class="stat-val">${Number(st0.shots) || 0} - ${Number(st1.shots) || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">On Target</div><div class="stat-val">${Number(st0.shots_on_target) || 0} - ${Number(st1.shots_on_target) || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">Passes</div><div class="stat-val">${Number(st0.passes) || 0} - ${Number(st1.passes) || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">Corners</div><div class="stat-val">${Number(st0.corners) || 0} - ${Number(st1.corners) || 0}</div></div>
+          <div class="stat-pill"><div class="stat-label">Fouls</div><div class="stat-val">${Number(st0.fouls) || 0} - ${Number(st1.fouls) || 0}</div></div>
         `;
       } else if (teams.length === 1) {
         document.getElementById('home-name').textContent = teams[0];
@@ -475,8 +475,13 @@
         document.getElementById('def-arg').textContent = s.latest_debate.defense || '';
       }
 
-      document.getElementById('feed').innerHTML = (s.recent_events || [])
-        .slice().reverse().map(ev => `<li>${ev}</li>`).join('');
+      document.getElementById('feed').replaceChildren(
+        ...(s.recent_events || []).slice().reverse().map(ev => {
+          const li = document.createElement('li');
+          li.textContent = ev;
+          return li;
+        })
+      );
 
       if (s.pitch_coords) {
         const teamIdx = teams.indexOf(s.team_in_possession);
