@@ -59,7 +59,7 @@ async def ingest_event_idempotent(
     """
     Atomically inserts a match event (deduplicated via SHA-256) and updates the
     match state snapshot in a single transaction.
-    Returns True if newly ingested, False if duplicate redelivery (0 double-writes).
+    Returns True if newly ingested, False if the event was already ingested (duplicate redelivery is a no-op).
     """
     payload_hash = compute_payload_sha256(event_payload)
     match_id = str(event_payload["match_id"])

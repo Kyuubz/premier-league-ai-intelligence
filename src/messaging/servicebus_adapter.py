@@ -79,19 +79,25 @@ class AzureServiceBusSessionAdapter:
         return wrapped
 
     async def complete_message(self, message: BrokerMessage) -> None:
-        await self._rx.complete_message(self._raw_by_id.pop(message.message_id))
+        raw = self._raw_by_id[message.message_id]
+        await self._rx.complete_message(raw)
+        self._raw_by_id.pop(message.message_id, None)
 
     async def dead_letter_message(
         self, message: BrokerMessage, reason: str, error_description: str
     ) -> None:
+        raw = self._raw_by_id[message.message_id]
         await self._rx.dead_letter_message(
-            self._raw_by_id.pop(message.message_id),
+            raw,
             reason=reason,
             error_description=error_description,
         )
+        self._raw_by_id.pop(message.message_id, None)
 
     async def abandon_message(self, message: BrokerMessage) -> None:
-        await self._rx.abandon_message(self._raw_by_id.pop(message.message_id))
+        raw = self._raw_by_id[message.message_id]
+        await self._rx.abandon_message(raw)
+        self._raw_by_id.pop(message.message_id, None)
 
 
 async def run_live_session_worker(

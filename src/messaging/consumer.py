@@ -52,8 +52,8 @@ class MatchSessionWorker:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
-        home_team: str = "Home",
-        away_team: str = "Away",
+        home_team: str | None = None,
+        away_team: str | None = None,
         llm: TacticalLLM | None = None,
     ) -> None:
         self.session_factory = session_factory
@@ -97,6 +97,14 @@ class MatchSessionWorker:
                 raise ValueError(
                     f"Session mismatch: session_id={message.session_id} != match_id={event.match_id}"
                 )
+            home = event.home_team or self.home_team
+            away = event.away_team or self.away_team
+            if not home or not away:
+                raise ValueError("home_team and away_team are required to open a match session")
+            home = event.home_team or self.home_team
+            away = event.away_team or self.away_team
+            if not home or not away:
+                raise ValueError("home_team and away_team are required to open a match session")
         except (ValidationError, TypeError, ValueError) as exc:
             logger.warning("Dead-lettering poison-pill message %s: %s", message.message_id, exc)
             await receiver.dead_letter_message(
@@ -112,23 +120,28 @@ class MatchSessionWorker:
                 inserted = await ingest_event_idempotent(
                     db_session,
                     payload,
-                    home_team=event.home_team or self.home_team,
-                    away_team=event.away_team or self.away_team,
+                    home_team=home,
+                    away_team=away,
                 )
-            await receiver.complete_message(message)
-
-            if inserted and event.event_type.upper() in HIGH_IMPACT_EVENTS:
-                task = asyncio.create_task(
-                    self._summarize_high_impact_event(event.match_id, event.event_type.upper())
-                )
-                self._summary_tasks.add(task)
-                task.add_done_callback(self._summary_tasks.discard)
-
-            return "completed"
         except Exception:
-            logger.exception("Transient failure processing message %s; abandoning for retry", message.message_id)
+            logger.exception("Transient failure processing message %s; abandoning", message.message_id)
             await receiver.abandon_message(message)
             return "abandoned"
+
+        if inserted and event.event_type.upper() in HIGH_IMPACT_EVENTS:
+            task = asyncio.create_task(
+                self._summarize_high_impact_event(event.match_id, event.event_type.upper())
+            )
+            self._summary_tasks.add(task)
+            task.add_done_callback(self._summary_tasks.discard)
+
+        try:
+            await receiver.complete_message(message)
+        except Exception:
+            logger.exception("Settle failed after commit; redelivery will be a no-op")
+            return "abandoned"
+
+        return "completed"
 
     async def drain_session(
         self,
