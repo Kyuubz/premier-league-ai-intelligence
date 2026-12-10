@@ -1,3 +1,4 @@
+import asyncio
 import pytest
 from sqlalchemy import func, select
 
@@ -212,3 +213,44 @@ async def test_shared_event_ids(throwaway_session_factory):
     assert len(rows) == 2
     assert [r.match_id for r in rows] == [match_a, match_b]
     assert [r.verdict_text for r in rows] == ["Arsenal opener", "Liverpool opener"]
+
+@pytest.mark.asyncio
+async def test_concurrent_duplicates_apply_once(throwaway_session_factory):
+    match_id = "test_concurrent_dup_match"
+    payload = {
+        "event_id": "evt-1",
+        "match_id": match_id,
+        "event_type": "GOAL",
+        "team_name": "Chelsea",
+        "player_name": "Cole Palmer",
+        "match_clock_sec": 300.0,
+        "start_x": 112.0,
+        "start_y": 40.0,
+    }
+
+    async def ingest():
+        async with throwaway_session_factory() as s:
+            return await ingest_event_idempotent(s, payload, home_team="Chelsea", away_team="Arsenal")
+
+    results = await asyncio.gather(*(ingest() for _ in range(10)))
+    assert results.count(True) == 1
+    assert results.count(False) == 9
+
+    async with throwaway_session_factory() as s:
+        event_count = (
+            await s.execute(
+                select(func.count()).select_from(MatchEventRecord).where(
+                    MatchEventRecord.match_id == match_id
+                )
+            )
+        ).scalar_one()
+        snap = (
+            await s.execute(
+                select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id)
+            )
+        ).scalar_one()
+
+    assert event_count == 1
+    assert snap.event_count == 1
+    assert snap.home_score == 1
+    assert snap.away_score == 0
