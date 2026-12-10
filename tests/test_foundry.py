@@ -83,7 +83,7 @@ async def test_fallback(throwaway_session_factory, caplog):
 
         res = await client.synthesize(
             question="Analyze match",
-            exact_facts={"scoreline": "Croatia 1-0 France", "home_possession_pct": 60.0},
+            exact_facts={"scoreline": "Croatia 1-0 France", "home_event_share_pct": 60.0},
             similar_moments=[],
             attacker_notes="Pressing high",
             defender_notes="Compact block",
@@ -120,8 +120,8 @@ async def test_fallback(throwaway_session_factory, caplog):
                 "scoreline": "Croatia 1-0 France",
                 "home_team": "Croatia",
                 "away_team": "France",
-                "home_possession_pct": 60.0,
-                "away_possession_pct": 40.0,
+                "home_event_share_pct": 60.0,
+                "away_event_share_pct": 40.0,
             },
             similar_moments=[],
             attacker_notes="A",

@@ -449,8 +449,8 @@
         document.getElementById('dir-away').textContent = `← ${teams[1]}`;
         document.getElementById('scoreboard').textContent = `${s.score[teams[0]]} — ${s.score[teams[1]]}`;
 
-        const p0 = s.possession_pct[teams[0]] ?? 50;
-        const p1 = s.possession_pct[teams[1]] ?? 50;
+        const p0 = s.event_share_pct[teams[0]] ?? 50;
+        const p1 = s.event_share_pct[teams[1]] ?? 50;
         document.getElementById('poss-left').textContent = `${teams[0]}: ${p0}%`;
         document.getElementById('poss-right').textContent = `${teams[1]}: ${p1}%`;
         document.getElementById('poss-bar-fill').style.width = `${p0}%`;

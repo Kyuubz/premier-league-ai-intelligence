@@ -10,28 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agent.llm_seam import DeterministicLLM, EmbeddingUnavailableError, TacticalLLM
 from src.db.models import MatchEventRecord, MatchStateSnapshot
-from src.db.repository import find_similar_tactical_moments
+from src.db.repository import compute_event_share, find_similar_tactical_moments
 
 logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "v2.1-grounded"
-
-ATTACKER_SYSTEM_PROMPT = (
-    "You are an elite Attacking Tactical Analyst (Pep Guardiola / Jürgen Klopp school). "
-    "Analyze progressive entries, xG threat creation, half-space overloads, and counter-pressing triggers "
-    "using ONLY verified match facts."
-)
-
-DEFENDER_SYSTEM_PROMPT = (
-    "You are an elite Defensive & Structural Analyst (Diego Simeone / Carlo Ancelotti school). "
-    "Analyze low-block compactness, transition vulnerability, rest-defense coverage, and pressing traps "
-    "using ONLY verified match facts."
-)
-
-SYNTHESIZER_SYSTEM_PROMPT = (
-    "You are the Head Match Intelligence Director. Synthesize the Attacker and Defender theses into a "
-    "concise, authoritative tactical verdict without altering any verified scoreline, team name, or possession figure."
-)
 
 
 class TacticalGraphState(TypedDict, total=False):
@@ -54,8 +37,8 @@ def _allowed_fact_numbers(exact_facts: dict[str, Any]) -> set[float]:
     numeric_keys = (
         "home_score",
         "away_score",
-        "home_possession_pct",
-        "away_possession_pct",
+        "home_event_share_pct",
+        "away_event_share_pct",
         "verified_event_count",
         "final_third_entries",
     )
@@ -92,9 +75,16 @@ def _verify_claims_against_facts(
         score_pat = re.compile(rf"\b{hs}\s*(?:[-\u2013\u2014]|to)\s*{aws}\b", re.IGNORECASE)
         if not score_pat.search(text):
             return False
+        if hs != aws and home_team and away_team:
+            swapped_pat = re.compile(
+                rf"\b{re.escape(away_team)}\b\s+{hs}\s*(?:[-\u2013\u2014]|to)\s*{aws}\s+\b{re.escape(home_team)}\b",
+                re.IGNORECASE,
+            )
+            if swapped_pat.search(text):
+                return False
 
-    if "home_possession_pct" in exact_facts:
-        hp = round(float(exact_facts["home_possession_pct"]), 1)
+    if "home_event_share_pct" in exact_facts:
+        hp = round(float(exact_facts["home_event_share_pct"]), 1)
         hp_forms = [re.escape(f"{hp:.1f}")]
         if hp.is_integer():
             hp_forms.append(re.escape(str(int(hp))))
@@ -157,8 +147,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 "home_score": 0,
                 "away_score": 0,
                 "verified_event_count": 0,
-                "home_possession_pct": 50.0,
-                "away_possession_pct": 50.0,
+                "home_event_share_pct": 50.0,
+                "away_event_share_pct": 50.0,
                 "final_third_entries": 0,
                 "latest_event_type": "NONE",
                 "latest_key_player": "N/A",
@@ -166,9 +156,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         else:
             home_events = sum(1 for e in events if e.team_name == snap.home_team)
             away_events = sum(1 for e in events if e.team_name == snap.away_team)
-            total_poss = (home_events + away_events) or 1
-            home_pct = round(100.0 * home_events / total_poss, 1)
-            away_pct = round(100.0 - home_pct, 1)
+            home_pct, away_pct = compute_event_share(home_events, away_events)
             final_third = sum(1 for e in events if e.start_x >= 80.0)
             latest = recent[-1] if recent else {}
             exact_facts = {
@@ -179,8 +167,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 "home_score": snap.home_score,
                 "away_score": snap.away_score,
                 "verified_event_count": snap.event_count,
-                "home_possession_pct": home_pct,
-                "away_possession_pct": away_pct,
+                "home_event_share_pct": home_pct,
+                "away_event_share_pct": away_pct,
                 "final_third_entries": final_third,
                 "latest_event_type": latest.get("event_type", "NONE"),
                 "latest_key_player": latest.get("player_name", "N/A"),
@@ -225,7 +213,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
     async def defender_lens(state: TacticalGraphState) -> dict[str, Any]:
         facts = state["exact_facts"]
         notes = (
-            f"Defensive block faces {facts['home_possession_pct']}%/{facts['away_possession_pct']}% "
+            f"Defensive block faces {facts['home_event_share_pct']}%/{facts['away_event_share_pct']}% "
             f"territory split across {facts['verified_event_count']} tracked actions."
         )
         return {"defender_notes": notes}
@@ -254,7 +242,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         retry_briefing = await active_llm.synthesize(
             question=(
                 f"{state.get('question', '')} "
-                f"(STRICT: Must cite exact scoreline '{facts['scoreline']}' and possession '{facts['home_possession_pct']}%')"
+                f"(STRICT: Must cite exact scoreline '{facts['scoreline']}' and possession '{facts['home_event_share_pct']}%')"
             ),
             exact_facts=facts,
             similar_moments=state.get("similar_moments", []),

@@ -94,7 +94,7 @@ class _RetrySuccessLLM:
             defender_thesis="Defense",
             verdict_text=(
                 f"{exact_facts['scoreline']} with {exact_facts['home_team']} holding "
-                f"{exact_facts['home_possession_pct']}% possession."
+                f"{exact_facts['home_event_share_pct']}% possession."
             ),
             source_mode="foundry_hybrid",
         )
@@ -139,8 +139,8 @@ def test_verify_claims():
         "scoreline": "Arsenal 2-1 Chelsea",
         "home_score": 2,
         "away_score": 1,
-        "home_possession_pct": 60.0,
-        "away_possession_pct": 40.0,
+        "home_event_share_pct": 60.0,
+        "away_event_share_pct": 40.0,
         "verified_event_count": 12,
         "final_third_entries": 4,
     }
@@ -159,4 +159,23 @@ def test_verify_claims():
     )
     assert not _verify_claims_against_facts(
         "Arsenal 2-1 Chelsea with 60% possession in the 88th minute.", facts
+    )
+    # Mutation cases: wrong score, swapped teams, and extra number must all return False
+    assert (
+        _verify_claims_against_facts(
+            "Arsenal 3-1 Chelsea with 60% possession across 12 tracked events.", facts
+        )
+        is False
+    )
+    assert (
+        _verify_claims_against_facts(
+            "Chelsea 2-1 Arsenal with 60% possession across 12 tracked events.", facts
+        )
+        is False
+    )
+    assert (
+        _verify_claims_against_facts(
+            "Arsenal 2-1 Chelsea with 60% possession across 12 tracked events and 9 corners.", facts
+        )
+        is False
     )

@@ -20,6 +20,7 @@ from src.agent.foundry_client import close_tactical_llm, get_tactical_llm
 from src.agent.tactical_graph import generate_and_persist_tactical_brief
 from src.config import ensure_env_loaded
 from src.db.models import MatchEventRecord, MatchStateSnapshot, TacticalSummaryRecord
+from src.db.repository import compute_event_share
 from src.db.session import AsyncSessionLocal
 from src.observability.telemetry import init_telemetry, traced_stage
 
@@ -139,11 +140,10 @@ async def _load_worker_briefing_if_current(
     ):
         home_stats = raw_stats.get(snap.home_team, {})
         away_stats = raw_stats.get(snap.away_team, {})
-        total_poss = (
-            home_stats.get("possession_events", 0) + away_stats.get("possession_events", 0)
-        ) or 1
-        home_pct = round(100.0 * home_stats.get("possession_events", 0) / total_poss, 1)
-        away_pct = round(100.0 - home_pct, 1)
+        home_pct, away_pct = compute_event_share(
+            home_stats.get("possession_events", 0),
+            away_stats.get("possession_events", 0),
+        )
         structured_json = {
             "match_id": match_id,
             "home_team": snap.home_team,
@@ -152,8 +152,8 @@ async def _load_worker_briefing_if_current(
             "home_score": snap.home_score,
             "away_score": snap.away_score,
             "verified_event_count": snap.event_count,
-            "home_possession_pct": home_pct,
-            "away_possession_pct": away_pct,
+            "home_event_share_pct": home_pct,
+            "away_event_share_pct": away_pct,
             "debate": latest_briefing.get("debate", {}),
             "source_mode": latest_briefing.get("source_mode", "worker_cached"),
             "verification_passed": True,
@@ -258,9 +258,10 @@ async def get_live_match_state(
     home_stats = raw_stats.get(home, {})
     away_stats = raw_stats.get(away, {})
 
-    total_poss = (home_stats.get("possession_events", 0) + away_stats.get("possession_events", 0)) or 1
-    home_pct = round((home_stats.get("possession_events", 0) / total_poss) * 100)
-    away_pct = 100 - home_pct
+    home_pct, away_pct = compute_event_share(
+        home_stats.get("possession_events", 0),
+        away_stats.get("possession_events", 0),
+    )
 
     clock_sec = latest.match_clock_sec if latest else 0.0
     clock_str = f"{int(clock_sec // 60):02d}:{int(clock_sec % 60):02d}"
@@ -294,7 +295,7 @@ async def get_live_match_state(
         "active_player": latest.player_name if latest else "-",
         "team_in_possession": latest.team_name if latest else home,
         "score": {home: snapshot.home_score, away: snapshot.away_score},
-        "possession_pct": {home: home_pct, away: away_pct},
+        "event_share_pct": {home: home_pct, away: away_pct},
         "stats": {home: home_stats, away: away_stats},
         "latest_verdict": latest_verdict,
         "latest_debate": debate,

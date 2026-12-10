@@ -166,7 +166,7 @@ class _StubFoundryLLM:
             defender_thesis="Line dropped too deep.",
             verdict_text=(
                 f"{exact_facts['scoreline']} with {exact_facts['home_team']} at "
-                f"{exact_facts['home_possession_pct']:.1f}% possession."
+                f"{exact_facts['home_event_share_pct']:.1f}% possession."
             ),
             source_mode="foundry_hybrid",
         )
