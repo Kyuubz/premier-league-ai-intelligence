@@ -203,6 +203,18 @@ resource "azurerm_container_app" "api" {
       cpu    = 0.5
       memory = "1Gi"
 
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8000
+        path      = "/livez"
+      }
+
+      readiness_probe {
+        transport = "HTTP"
+        port      = 8000
+        path      = "/healthz"
+      }
+
       env {
         name        = "DATABASE_URL"
         secret_name = "database-url"

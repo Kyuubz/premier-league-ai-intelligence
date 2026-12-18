@@ -23,6 +23,16 @@ def test_docs():
 
 
 @pytest.mark.asyncio
+async def test_livez():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/livez")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}
+
+
+@pytest.mark.asyncio
 async def test_otel(throwaway_session_factory):
     async def override_get_db():
         async with throwaway_session_factory() as s:

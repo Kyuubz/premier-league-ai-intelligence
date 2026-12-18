@@ -222,6 +222,11 @@ async def healthz(session: DbSession) -> dict[str, str]:
     return {"status": "healthy", "database": "connected"}
 
 
+@app.get("/livez")
+async def livez() -> dict[str, str]:
+    return {"status": "ok"}
+
+
 @app.get("/api/state")
 async def get_live_match_state(
     session: DbSession,
