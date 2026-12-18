@@ -38,6 +38,12 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      - name: Audit dependencies (pip-audit)
+        continue-on-error: true
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
