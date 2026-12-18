@@ -33,6 +33,11 @@ variable "postgres_admin_password" {
   sensitive   = true
 }
 
+variable "stream_api_key" {
+  description = "API key required via X-API-Key header for /api/v1/matches/{match_id}/stream"
+  type        = string
+  sensitive   = true
+}
 
 variable "foundry_project_name" {
   description = "Azure AI Foundry project name"

@@ -161,6 +161,11 @@ resource "azurerm_container_app" "api" {
   }
 
   secret {
+    name  = "stream-api-key"
+    value = var.stream_api_key
+  }
+
+  secret {
     name  = "acr-password"
     value = azurerm_container_registry.acr.admin_password
   }
@@ -195,6 +200,11 @@ resource "azurerm_container_app" "api" {
       env {
         name        = "DATABASE_URL"
         secret_name = "database-url"
+      }
+
+      env {
+        name        = "STREAM_API_KEY"
+        secret_name = "stream-api-key"
       }
 
       env {
