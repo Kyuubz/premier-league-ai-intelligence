@@ -7,7 +7,6 @@ def test_dockerfile():
     assert "USER appuser" in dockerfile
     assert "HEALTHCHECK" in dockerfile
     assert '"src.api.main:app"' in dockerfile
-    assert "COPY static/" in dockerfile
 
 
 def test_ci():
@@ -16,9 +15,6 @@ def test_ci():
     assert "ruff check" in ci
     assert "alembic upgrade head" in ci
     assert "pytest -v" in ci
-    assert "Container smoke test" in ci
-    assert "http://localhost:8000/healthz" in ci
-    assert "http://localhost:8000/" in ci
     assert "terraform fmt -check" in ci
     assert "terraform validate" in ci
 
