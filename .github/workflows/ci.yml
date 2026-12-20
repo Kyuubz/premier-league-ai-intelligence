@@ -51,6 +51,24 @@ jobs:
 
       - name: Run Pytest suite (Idempotency, pgvector, Service Bus FIFO/DLQ, LangGraph SSE)
         run: pytest -v
+
+      - name: Container smoke test
+        run: |
+          docker build -t tactical-engine:smoke .
+          docker run -d --name tactical-engine-smoke --network host \
+            -e DATABASE_URL="${DATABASE_URL}" \
+            tactical-engine:smoke
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error http://localhost:8000/healthz >/tmp/healthz.json; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent --show-error http://localhost:8000/healthz >/tmp/healthz.json
+          curl --fail --silent --show-error http://localhost:8000/ -o /tmp/dashboard.html
+          grep -q "<!DOCTYPE html>" /tmp/dashboard.html
+          docker rm -f tactical-engine-smoke
+
       - name: Run tactical eval suite
         run: python -m evals.run_eval --mode deterministic --strict
 
