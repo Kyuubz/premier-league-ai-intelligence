@@ -151,6 +151,12 @@ resource "azurerm_container_app" "api" {
   resource_group_name          = azurerm_resource_group.rg.name
   revision_mode                = "Single"
 
+  lifecycle {
+    ignore_changes = [
+      template[0].container[0].image,
+    ]
+  }
+
   identity {
     type = "SystemAssigned"
   }
@@ -158,6 +164,11 @@ resource "azurerm_container_app" "api" {
   secret {
     name  = "database-url"
     value = local.database_url
+  }
+
+  secret {
+    name  = "stream-api-key"
+    value = var.stream_api_key
   }
 
   secret {
@@ -192,9 +203,26 @@ resource "azurerm_container_app" "api" {
       cpu    = 0.5
       memory = "1Gi"
 
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8000
+        path      = "/livez"
+      }
+
+      readiness_probe {
+        transport = "HTTP"
+        port      = 8000
+        path      = "/healthz"
+      }
+
       env {
         name        = "DATABASE_URL"
         secret_name = "database-url"
+      }
+
+      env {
+        name        = "STREAM_API_KEY"
+        secret_name = "stream-api-key"
       }
 
       env {
