@@ -11,12 +11,59 @@ class EmbeddingUnavailableError(RuntimeError):
     """Raised when a remote embedding provider fails so callers do not mix vector spaces."""
 
 
+class TacticalFactualClaims(BaseModel):
+    scoreline: str
+    home_team: str
+    away_team: str
+    home_score: int
+    away_score: int
+    home_event_share_pct: float
+    away_event_share_pct: float
+    verified_event_count: int
+    final_third_entries: int
+
+
 class TacticalBriefing(BaseModel):
     headline: str = Field(min_length=1)
     attacker_thesis: str = Field(min_length=1)
     defender_thesis: str = Field(min_length=1)
     verdict_text: str = Field(min_length=1)
     source_mode: str = Field(default="deterministic_grounded")
+    factual_claims: TacticalFactualClaims | None = None
+
+
+def claims_from_exact_facts(exact_facts: dict[str, Any]) -> TacticalFactualClaims:
+    return TacticalFactualClaims(
+        scoreline=str(exact_facts["scoreline"]),
+        home_team=str(exact_facts["home_team"]),
+        away_team=str(exact_facts["away_team"]),
+        home_score=int(exact_facts["home_score"]),
+        away_score=int(exact_facts["away_score"]),
+        home_event_share_pct=float(exact_facts["home_event_share_pct"]),
+        away_event_share_pct=float(exact_facts["away_event_share_pct"]),
+        verified_event_count=int(exact_facts["verified_event_count"]),
+        final_third_entries=int(exact_facts["final_third_entries"]),
+    )
+
+
+def render_trusted_verdict(
+    exact_facts: dict[str, Any],
+    *,
+    attacker_notes: str,
+    defender_notes: str,
+    retrieved_count: int,
+) -> str:
+    return (
+        f"Verified Scoreline: {exact_facts['scoreline']}. "
+        f"Possession Split: {exact_facts['home_team']} "
+        f"{exact_facts['home_event_share_pct']}% vs "
+        f"{exact_facts['away_team']} {exact_facts['away_event_share_pct']}%. "
+        f"Tracked Actions: {exact_facts['verified_event_count']}; "
+        f"Final-Third Entries: {exact_facts['final_third_entries']}. "
+        f"Attacker View: {attacker_notes} "
+        f"Defender View: {defender_notes} "
+        f"Retrieved Precedents: {retrieved_count}."
+    )
 
 
 @runtime_checkable
@@ -68,27 +115,23 @@ class DeterministicLLM:
         defender_notes: str,
     ) -> TacticalBriefing:
         scoreline = exact_facts.get("scoreline", "0-0")
-        home_team = exact_facts.get("home_team", "Home")
-        away_team = exact_facts.get("away_team", "Away")
-        home_poss = exact_facts.get("home_event_share_pct", 50.0)
-        away_poss = exact_facts.get("away_event_share_pct", 50.0)
         total_events = exact_facts.get("verified_event_count", 0)
         key_player = exact_facts.get("latest_key_player", "N/A")
         latest_type = exact_facts.get("latest_event_type", "N/A")
 
         headline = f"{scoreline} ({total_events} verified events)"
-        verdict = (
-            f"Verified Scoreline: {scoreline}. "
-            f"Possession Split: {home_team} {home_poss}% vs {away_team} {away_poss}%. "
-            f"Latest Action: {latest_type} by {key_player}. "
-            f"Attacker View: {attacker_notes} "
-            f"Defender View: {defender_notes} "
-            f"Retrieved Precedents: {len(similar_moments)}."
+        trusted_verdict = render_trusted_verdict(
+            exact_facts,
+            attacker_notes=attacker_notes,
+            defender_notes=defender_notes,
+            retrieved_count=len(similar_moments),
         )
+        verdict = f"{trusted_verdict} Latest Action: {latest_type} by {key_player}."
         return TacticalBriefing(
             headline=headline,
             attacker_thesis=attacker_notes,
             defender_thesis=defender_notes,
             verdict_text=verdict,
             source_mode="deterministic_grounded",
+            factual_claims=claims_from_exact_facts(exact_facts),
         )

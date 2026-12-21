@@ -10,10 +10,11 @@ import time
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from sqlalchemy import desc, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agent.foundry_client import close_tactical_llm, get_tactical_llm
@@ -217,8 +218,14 @@ async def tactical_overlay() -> FileResponse:
 
 
 @app.get("/healthz")
-async def healthz(session: DbSession) -> dict[str, str]:
-    await session.execute(text("SELECT 1"))
+async def healthz(session: DbSession) -> Response:
+    try:
+        await session.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "database": "disconnected"},
+        )
     return {"status": "healthy", "database": "connected"}
 
 

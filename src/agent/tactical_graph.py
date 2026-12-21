@@ -8,7 +8,11 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.agent.llm_seam import DeterministicLLM, EmbeddingUnavailableError, TacticalLLM
+from src.agent.llm_seam import (
+    DeterministicLLM,
+    EmbeddingUnavailableError,
+    TacticalLLM,
+)
 from src.db.models import MatchEventRecord, MatchStateSnapshot
 from src.db.repository import compute_event_share, find_similar_tactical_moments
 
@@ -29,6 +33,7 @@ class TacticalGraphState(TypedDict, total=False):
     defender_thesis: str
     verdict_text: str
     source_mode: str
+    factual_claims: dict[str, Any]
     verification_passed: bool
 
 
@@ -92,6 +97,38 @@ def _verify_claims_against_facts(
         if not poss_pat.search(text):
             return False
 
+    for metric_key, metric_patterns in (
+        (
+            "final_third_entries",
+            (
+                r"final[- ]third entries?",
+                r"entries?\s+(?:in|through)\s+(?:the\s+)?final[- ]third",
+            ),
+        ),
+        (
+            "verified_event_count",
+            (
+                r"tracked (?:actions|events)",
+                r"verified (?:actions|events)",
+            ),
+        ),
+    ):
+        if metric_key not in exact_facts:
+            continue
+        expected = round(float(exact_facts[metric_key]), 1)
+        for pattern in metric_patterns:
+            metric_pat = re.compile(
+                rf"(?<!\d)(\d+(?:\.\d+)?)\s+(?:{pattern})",
+                re.IGNORECASE,
+            )
+            reverse_pat = re.compile(
+                rf"(?:{pattern})[^.!;]{{0,20}}(?<!\d)(\d+(?:\.\d+)?)",
+                re.IGNORECASE,
+            )
+            for match in (*metric_pat.finditer(text), *reverse_pat.finditer(text)):
+                if round(float(match.group(1)), 1) != expected:
+                    return False
+
     allowed_nums = _allowed_fact_numbers(exact_facts)
     if retrieved_count is not None:
         allowed_nums.add(float(retrieved_count))
@@ -102,6 +139,30 @@ def _verify_claims_against_facts(
             return False
 
     return True
+
+
+def _verify_structured_claims(
+    claims: dict[str, Any] | None,
+    exact_facts: dict[str, Any],
+) -> bool:
+    if claims is None:
+        return True
+
+    expected = {
+        "scoreline": str(exact_facts["scoreline"]),
+        "home_team": str(exact_facts["home_team"]),
+        "away_team": str(exact_facts["away_team"]),
+        "home_score": int(exact_facts["home_score"]),
+        "away_score": int(exact_facts["away_score"]),
+        "home_event_share_pct": round(float(exact_facts["home_event_share_pct"]), 1),
+        "away_event_share_pct": round(float(exact_facts["away_event_share_pct"]), 1),
+        "verified_event_count": int(exact_facts["verified_event_count"]),
+        "final_third_entries": int(exact_facts["final_third_entries"]),
+    }
+    actual = dict(claims)
+    actual["home_event_share_pct"] = round(actual["home_event_share_pct"], 1)
+    actual["away_event_share_pct"] = round(actual["away_event_share_pct"], 1)
+    return actual == expected
 
 
 def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = None):
@@ -231,12 +292,28 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             "defender_thesis": briefing.defender_thesis,
             "verdict_text": briefing.verdict_text,
             "source_mode": briefing.source_mode,
+            "factual_claims": (
+                briefing.factual_claims.model_dump()
+                if briefing.factual_claims is not None
+                else None
+            ),
         }
 
     async def verify_claims(state: TacticalGraphState) -> dict[str, Any]:
         facts = state["exact_facts"]
         verdict = state.get("verdict_text", "")
-        if _verify_claims_against_facts(verdict, facts, retrieved_count=len(state.get('similar_moments', []))):
+        structured_valid = _verify_structured_claims(
+            state.get("factual_claims"),
+            facts,
+        )
+        if (
+            structured_valid
+            and _verify_claims_against_facts(
+                verdict,
+                facts,
+                retrieved_count=len(state.get("similar_moments", [])),
+            )
+        ):
             return {"verification_passed": True}
 
         retry_briefing = await active_llm.synthesize(
@@ -250,11 +327,25 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             defender_notes=state.get("defender_notes", ""),
         )
         if _verify_claims_against_facts(retry_briefing.verdict_text, facts, retrieved_count=len(state.get('similar_moments', []))):
+            retry_claims_valid = _verify_structured_claims(
+                (
+                    retry_briefing.factual_claims.model_dump()
+                    if retry_briefing.factual_claims is not None
+                    else None
+                ),
+                facts,
+            )
+        else:
+            retry_claims_valid = False
+        if retry_claims_valid:
             return {
                 "attacker_thesis": retry_briefing.attacker_thesis,
                 "defender_thesis": retry_briefing.defender_thesis,
                 "verdict_text": retry_briefing.verdict_text,
                 "source_mode": retry_briefing.source_mode,
+                "factual_claims": retry_briefing.factual_claims.model_dump()
+                if retry_briefing.factual_claims is not None
+                else None,
                 "verification_passed": True,
             }
 
@@ -270,6 +361,11 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             "defender_thesis": safe_briefing.defender_thesis,
             "verdict_text": safe_briefing.verdict_text,
             "source_mode": safe_briefing.source_mode,
+            "factual_claims": (
+                safe_briefing.factual_claims.model_dump()
+                if safe_briefing.factual_claims is not None
+                else None
+            ),
             "verification_passed": False,
         }
 
