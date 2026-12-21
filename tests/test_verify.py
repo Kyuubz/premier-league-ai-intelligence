@@ -152,6 +152,9 @@ def test_verify_claims():
     assert _verify_claims_against_facts(
         "Arsenal 2 to 1 Chelsea; 60.0 % possession and 4 final-third entries.", facts
     )
+    assert not _verify_claims_against_facts(
+        "Arsenal 2-1 Chelsea with 60% event share and 12 final-third entries.", facts
+    )
 
     # Rejects numbers not present in exact_facts (e.g. fabricated 88th minute or 7 shots)
     assert not _verify_claims_against_facts(

@@ -25,6 +25,7 @@ COPY src/ ./src/
 USER appuser
 EXPOSE 8000
 
+# Image health check follows readiness semantics: /healthz verifies database connectivity.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"
 

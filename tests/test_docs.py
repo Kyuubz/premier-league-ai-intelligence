@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.api.main import app, get_db_session
 
@@ -30,6 +31,33 @@ async def test_livez():
 
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_livez_succeeds_when_database_is_unhealthy():
+    class FailingDatabaseSession:
+        async def execute(self, _statement):
+            raise SQLAlchemyError("database unavailable")
+
+    async def override_get_db():
+        yield FailingDatabaseSession()
+
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            live_resp = await client.get("/livez")
+            health_resp = await client.get("/healthz")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert live_resp.status_code == 200
+    assert live_resp.json() == {"status": "ok"}
+    assert health_resp.status_code == 503
+    assert health_resp.json() == {
+        "status": "unhealthy",
+        "database": "disconnected",
+    }
 
 
 @pytest.mark.asyncio
