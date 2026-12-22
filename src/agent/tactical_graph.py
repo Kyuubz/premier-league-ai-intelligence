@@ -35,6 +35,7 @@ class TacticalGraphState(TypedDict, total=False):
     source_mode: str
     factual_claims: dict[str, Any]
     verification_passed: bool
+    facts_version: int
     final_output_valid: bool
     used_fallback: bool
     fallback_reason: str | None
@@ -177,19 +178,24 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
 
     async def fetch_facts(state: TacticalGraphState) -> dict[str, Any]:
         match_id = state["match_id"]
-        snap = (
-            await db_session.execute(
-                select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id)
-            )
-        ).scalar_one_or_none()
+        async with db_session.begin():
+            snap = (
+                await db_session.execute(
+                    select(MatchStateSnapshot)
+                    .where(MatchStateSnapshot.match_id == match_id)
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
 
-        events = (
-            await db_session.execute(
-                select(MatchEventRecord)
-                .where(MatchEventRecord.match_id == match_id)
-                .order_by(MatchEventRecord.match_clock_sec.asc(), MatchEventRecord.id.asc())
-            )
-        ).scalars().all()
+            events = (
+                await db_session.execute(
+                    select(MatchEventRecord)
+                    .where(MatchEventRecord.match_id == match_id)
+                    .order_by(MatchEventRecord.match_clock_sec.asc(), MatchEventRecord.id.asc())
+                )
+            ).scalars().all()
+
+        facts_version = int(snap.event_count) if snap is not None else 0
 
         recent = [
             {
@@ -219,6 +225,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 "final_third_entries": 0,
                 "latest_event_type": "NONE",
                 "latest_key_player": "N/A",
+                "facts_version": facts_version,
             }
         else:
             home_events = sum(1 for e in events if e.team_name == snap.home_team)
@@ -239,6 +246,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 "final_third_entries": final_third,
                 "latest_event_type": latest.get("event_type", "NONE"),
                 "latest_key_player": latest.get("player_name", "N/A"),
+                "facts_version": facts_version,
             }
 
         return {"exact_facts": exact_facts, "recent_events": recent}
@@ -431,6 +439,7 @@ async def generate_and_persist_tactical_brief(
     state = await graph.ainvoke({"match_id": match_id, "question": question})
 
     facts = state.get("exact_facts", {})
+    facts_version = int(facts.get("facts_version", facts.get("verified_event_count", 0)))
     verdict_text = state.get("verdict_text", "")
     recent = state.get("recent_events") or []
     latest = recent[-1] if recent else {}
@@ -442,6 +451,7 @@ async def generate_and_persist_tactical_brief(
     verification_fallback = bool(state.get("verification_fallback", used_fallback))
     fallback_reason = state.get("fallback_reason")
     verification_attempts = int(state.get("verification_attempts", 1))
+    facts_version = int(state.get("facts_version", facts.get("facts_version", facts.get("verified_event_count", 0))))
     debate = {
         "attack": state.get("attacker_thesis") or state.get("attacker_notes", ""),
         "defense": state.get("defender_thesis") or state.get("defender_notes", ""),
@@ -458,6 +468,7 @@ async def generate_and_persist_tactical_brief(
         "verification_attempts": verification_attempts,
         "provider_fallback": provider_fallback,
         "verification_fallback": verification_fallback,
+        "facts_version": facts_version,
     }
 
     if persist and verdict_text:
@@ -476,8 +487,12 @@ async def generate_and_persist_tactical_brief(
                 "used_fallback": used_fallback,
                 "fallback_reason": fallback_reason,
                 "verification_attempts": verification_attempts,
+                "provider_fallback": provider_fallback,
+                "verification_fallback": verification_fallback,
+                "facts_version": facts_version,
             },
             verified_event_count=int(facts.get("verified_event_count", 0)),
+            facts_version=facts_version,
         )
 
     if (

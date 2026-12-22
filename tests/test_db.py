@@ -2,6 +2,8 @@ import asyncio
 import pytest
 from sqlalchemy import func, select
 
+from src.agent.llm_seam import TacticalBriefing
+from src.agent.tactical_graph import generate_and_persist_tactical_brief
 from src.db.models import MatchEventRecord, MatchStateSnapshot
 from src.db.repository import (
     find_similar_tactical_moments,
@@ -254,6 +256,79 @@ async def test_concurrent_duplicates_apply_once(throwaway_session_factory):
     assert snap.event_count == 1
     assert snap.home_score == 1
     assert snap.away_score == 0
+
+
+@pytest.mark.asyncio
+async def test_facts_version_rejects_briefing_after_concurrent_event(throwaway_session_factory):
+    match_id = "test_facts_version_race"
+
+    async with throwaway_session_factory() as s:
+        await ingest_event_idempotent(
+            s,
+            {
+                "event_id": "facts-race-1",
+                "match_id": match_id,
+                "event_type": "PASS",
+                "team_name": "Chelsea",
+                "player_name": "Cole Palmer",
+                "match_clock_sec": 100.0,
+                "start_x": 50.0,
+                "start_y": 40.0,
+            },
+            home_team="Chelsea",
+            away_team="Arsenal",
+        )
+
+    class ConcurrentEventLLM:
+        @property
+        def model_name(self):
+            return "concurrency-test"
+
+        async def embed(self, text):
+            return [0.1] * 1536
+
+        async def synthesize(self, *, exact_facts, **kwargs):
+            async with throwaway_session_factory() as s:
+                await ingest_event_idempotent(
+                    s,
+                    {
+                        "event_id": "facts-race-2",
+                        "match_id": match_id,
+                        "event_type": "GOAL",
+                        "team_name": "Chelsea",
+                        "player_name": "Cole Palmer",
+                        "match_clock_sec": 200.0,
+                        "start_x": 112.0,
+                        "start_y": 40.0,
+                    },
+                    home_team="Chelsea",
+                    away_team="Arsenal",
+                )
+            return TacticalBriefing(
+                headline=exact_facts["scoreline"],
+                attacker_thesis="Chelsea attack",
+                defender_thesis="Arsenal defense",
+                verdict_text=f"{exact_facts['scoreline']} with Chelsea possession.",
+                source_mode="foundry_hybrid",
+            )
+
+    async with throwaway_session_factory() as s:
+        result = await generate_and_persist_tactical_brief(
+            s,
+            match_id=match_id,
+            llm=ConcurrentEventLLM(),
+        )
+
+    assert result["structured_json"]["facts_version"] == 1
+    async with throwaway_session_factory() as s:
+        snap = (
+            await s.execute(
+                select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id)
+            )
+        ).scalar_one()
+
+    assert snap.event_count == 2
+    assert "latest_briefing" not in (snap.stats_json or {})
 
 def test_resolve_database_url_requires_env_unless_dev(monkeypatch):
     from src.db.session import _DEV_DATABASE_URL, resolve_database_url

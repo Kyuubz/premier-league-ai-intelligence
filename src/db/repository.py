@@ -204,6 +204,7 @@ async def persist_latest_briefing(
     match_id: str,
     briefing_payload: dict[str, Any],
     verified_event_count: int,
+    facts_version: int | None = None,
 ) -> bool:
     """
     Atomically updates stats_json['latest_briefing'] under a row lock without
@@ -223,7 +224,12 @@ async def persist_latest_briefing(
         if snap is None:
             return False
 
-        if verified_event_count != snap.event_count:
+        expected_version = (
+            verified_event_count
+            if facts_version is None
+            else facts_version
+        )
+        if expected_version != snap.event_count:
             return False
 
         current_stats = dict(snap.stats_json or {})
