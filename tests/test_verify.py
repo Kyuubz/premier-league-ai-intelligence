@@ -64,6 +64,10 @@ async def test_fallback(throwaway_session_factory):
         result = await graph.ainvoke({"match_id": match_id, "question": "What is the score?"})
 
     assert result["verification_passed"] is False
+    assert result["final_output_valid"] is True
+    assert result["used_fallback"] is True
+    assert result["fallback_reason"] == "model_output_failed_verification"
+    assert result["verification_attempts"] == 2
     assert result["source_mode"] == "deterministic_grounded"
     assert "Brazil 1-0 Argentina" in result["verdict_text"]
 
@@ -127,6 +131,10 @@ async def test_retry_once(throwaway_session_factory):
 
     assert llm.calls == 2
     assert result["verification_passed"] is True
+    assert result["final_output_valid"] is True
+    assert result["used_fallback"] is False
+    assert result["fallback_reason"] is None
+    assert result["verification_attempts"] == 2
     assert result["source_mode"] == "foundry_hybrid"
     assert "Spain 1-0 Germany" in result["verdict_text"]
 

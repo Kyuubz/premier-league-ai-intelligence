@@ -35,6 +35,10 @@ class TacticalGraphState(TypedDict, total=False):
     source_mode: str
     factual_claims: dict[str, Any]
     verification_passed: bool
+    final_output_valid: bool
+    used_fallback: bool
+    fallback_reason: str | None
+    verification_attempts: int
 
 
 def _allowed_fact_numbers(exact_facts: dict[str, Any]) -> set[float]:
@@ -314,7 +318,13 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 retrieved_count=len(state.get("similar_moments", [])),
             )
         ):
-            return {"verification_passed": True}
+            return {
+                "verification_passed": True,
+                "final_output_valid": True,
+                "used_fallback": False,
+                "fallback_reason": None,
+                "verification_attempts": 1,
+            }
 
         retry_briefing = await active_llm.synthesize(
             question=(
@@ -347,6 +357,10 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 if retry_briefing.factual_claims is not None
                 else None,
                 "verification_passed": True,
+                "final_output_valid": True,
+                "used_fallback": False,
+                "fallback_reason": None,
+                "verification_attempts": 2,
             }
 
         safe_briefing = await fallback_llm.synthesize(
@@ -367,6 +381,10 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 else None
             ),
             "verification_passed": False,
+                "final_output_valid": True,
+                "used_fallback": True,
+                "fallback_reason": "model_output_failed_verification",
+                "verification_attempts": 2,
         }
 
     builder = StateGraph(TacticalGraphState)
@@ -405,6 +423,11 @@ async def generate_and_persist_tactical_brief(
     recent = state.get("recent_events") or []
     latest = recent[-1] if recent else {}
     source_mode = state.get("source_mode", "deterministic_grounded")
+    verification_passed = bool(state.get("verification_passed", True))
+    final_output_valid = bool(state.get("final_output_valid", True))
+    used_fallback = bool(state.get("used_fallback", False))
+    fallback_reason = state.get("fallback_reason")
+    verification_attempts = int(state.get("verification_attempts", 1))
     debate = {
         "attack": state.get("attacker_thesis") or state.get("attacker_notes", ""),
         "defense": state.get("defender_thesis") or state.get("defender_notes", ""),
@@ -414,7 +437,11 @@ async def generate_and_persist_tactical_brief(
         **facts,
         "debate": debate,
         "source_mode": source_mode,
-        "verification_passed": state.get("verification_passed", True),
+        "verification_passed": verification_passed,
+        "final_output_valid": final_output_valid,
+        "used_fallback": used_fallback,
+        "fallback_reason": fallback_reason,
+        "verification_attempts": verification_attempts,
     }
 
     if persist and verdict_text:
@@ -428,6 +455,11 @@ async def generate_and_persist_tactical_brief(
                 "trigger_event_id": str(latest.get("event_id", "latest")),
                 "trigger_event_type": str(latest.get("event_type", "SNAPSHOT")),
                 "match_clock_sec": float(latest.get("match_clock_sec", 0.0)),
+                "verification_passed": verification_passed,
+                "final_output_valid": final_output_valid,
+                "used_fallback": used_fallback,
+                "fallback_reason": fallback_reason,
+                "verification_attempts": verification_attempts,
             },
             verified_event_count=int(facts.get("verified_event_count", 0)),
         )

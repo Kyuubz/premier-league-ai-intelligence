@@ -139,6 +139,16 @@ async def _load_worker_briefing_if_current(
         and int(latest_briefing.get("verified_event_count", -1)) == snap.event_count
         and latest_briefing.get("verdict_text")
     ):
+        fallback_reason = latest_briefing.get("fallback_reason")
+        final_output_valid = bool(
+            latest_briefing.get("final_output_valid", bool(latest_briefing["verdict_text"]))
+        )
+        verification_passed = bool(latest_briefing.get("verification_passed", False))
+        used_fallback = bool(latest_briefing.get("used_fallback", False))
+        try:
+            verification_attempts = int(latest_briefing.get("verification_attempts", 0))
+        except (TypeError, ValueError):
+            verification_attempts = 0
         home_stats = raw_stats.get(snap.home_team, {})
         away_stats = raw_stats.get(snap.away_team, {})
         home_pct, away_pct = compute_event_share(
@@ -157,7 +167,11 @@ async def _load_worker_briefing_if_current(
             "away_event_share_pct": away_pct,
             "debate": latest_briefing.get("debate", {}),
             "source_mode": latest_briefing.get("source_mode", "worker_cached"),
-            "verification_passed": True,
+            "verification_passed": verification_passed,
+            "final_output_valid": final_output_valid,
+            "used_fallback": used_fallback,
+            "fallback_reason": fallback_reason,
+            "verification_attempts": verification_attempts,
         }
         return snap.event_count, {
             "verdict_text": str(latest_briefing["verdict_text"]),
