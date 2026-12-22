@@ -1,5 +1,6 @@
 import hashlib
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -222,6 +223,9 @@ async def persist_latest_briefing(
         if snap is None:
             return False
 
+        if verified_event_count != snap.event_count:
+            return False
+
         current_stats = dict(snap.stats_json or {})
         existing = current_stats.get("latest_briefing")
         if isinstance(existing, dict):
@@ -229,9 +233,15 @@ async def persist_latest_briefing(
             if verified_event_count < prev_count:
                 return False
 
+        generated_at = str(
+            briefing_payload.get("generated_at")
+            or datetime.now(timezone.utc).isoformat()
+        )
         current_stats["latest_briefing"] = {
             **briefing_payload,
             "verified_event_count": verified_event_count,
+            "briefing_event_count": verified_event_count,
+            "generated_at": generated_at,
         }
         snap.stats_json = current_stats
     return True

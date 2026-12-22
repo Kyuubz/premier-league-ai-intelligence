@@ -312,9 +312,28 @@ async def get_live_match_state(
         or (summary.verdict_text if summary else None)
         or "Awaiting tactical synthesis..."
     )
+    briefing_event_count = (
+        int(latest_briefing.get("briefing_event_count", latest_briefing.get("verified_event_count", -1)))
+        if latest_briefing
+        else None
+    )
+    current_event_count = snapshot.event_count
+    is_stale = (
+        latest_briefing is not None
+        and briefing_event_count != current_event_count
+    )
+    generated_at = (
+        latest_briefing.get("generated_at")
+        if latest_briefing
+        else None
+    )
 
     return {
         "match_id": snapshot.match_id,
+        "briefing_event_count": briefing_event_count,
+        "current_event_count": current_event_count,
+        "is_stale": is_stale,
+        "generated_at": generated_at,
         "current_minute": clock_str,
         "last_event": latest.event_type if latest else "KICK_OFF",
         "outcome": (latest.outcome or "") if latest else "",
