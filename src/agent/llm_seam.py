@@ -30,6 +30,7 @@ class TacticalBriefing(BaseModel):
     verdict_text: str = Field(min_length=1)
     source_mode: str = Field(default="deterministic_grounded")
     factual_claims: TacticalFactualClaims | None = None
+    provider_fallback: bool = False
 
 
 def claims_from_exact_facts(exact_facts: dict[str, Any]) -> TacticalFactualClaims:

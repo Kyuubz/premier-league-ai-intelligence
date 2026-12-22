@@ -145,6 +145,10 @@ async def _load_worker_briefing_if_current(
         )
         verification_passed = bool(latest_briefing.get("verification_passed", False))
         used_fallback = bool(latest_briefing.get("used_fallback", False))
+        provider_fallback = bool(latest_briefing.get("provider_fallback", False))
+        verification_fallback = bool(
+            latest_briefing.get("verification_fallback", used_fallback)
+        )
         try:
             verification_attempts = int(latest_briefing.get("verification_attempts", 0))
         except (TypeError, ValueError):
@@ -170,6 +174,8 @@ async def _load_worker_briefing_if_current(
             "verification_passed": verification_passed,
             "final_output_valid": final_output_valid,
             "used_fallback": used_fallback,
+            "provider_fallback": provider_fallback,
+            "verification_fallback": verification_fallback,
             "fallback_reason": fallback_reason,
             "verification_attempts": verification_attempts,
         }

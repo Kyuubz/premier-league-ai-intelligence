@@ -180,13 +180,14 @@ class FoundryTacticalClient:
                 type(exc).__name__,
                 exc,
             )
-            return await self._fallback.synthesize(
+            fallback = await self._fallback.synthesize(
                 question=question,
                 exact_facts=exact_facts,
                 similar_moments=similar_moments,
                 attacker_notes=attacker_notes,
                 defender_notes=defender_notes,
             )
+            return fallback.model_copy(update={"provider_fallback": True})
 
 
 class OpenAITacticalClient:
@@ -263,13 +264,14 @@ class OpenAITacticalClient:
                 type(exc).__name__,
                 exc,
             )
-            return await self._fallback.synthesize(
+            fallback = await self._fallback.synthesize(
                 question=question,
                 exact_facts=exact_facts,
                 similar_moments=similar_moments,
                 attacker_notes=attacker_notes,
                 defender_notes=defender_notes,
             )
+            return fallback.model_copy(update={"provider_fallback": True})
 
 
 _CACHED_LLM: TacticalLLM | None = None

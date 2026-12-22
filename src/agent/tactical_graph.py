@@ -39,6 +39,8 @@ class TacticalGraphState(TypedDict, total=False):
     used_fallback: bool
     fallback_reason: str | None
     verification_attempts: int
+    provider_fallback: bool
+    verification_fallback: bool
 
 
 def _allowed_fact_numbers(exact_facts: dict[str, Any]) -> set[float]:
@@ -301,6 +303,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 if briefing.factual_claims is not None
                 else None
             ),
+            "provider_fallback": briefing.provider_fallback,
         }
 
     async def verify_claims(state: TacticalGraphState) -> dict[str, Any]:
@@ -322,6 +325,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 "verification_passed": True,
                 "final_output_valid": True,
                 "used_fallback": False,
+                "verification_fallback": False,
+                "provider_fallback": bool(state.get("provider_fallback", False)),
                 "fallback_reason": None,
                 "verification_attempts": 1,
             }
@@ -359,6 +364,11 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
                 "verification_passed": True,
                 "final_output_valid": True,
                 "used_fallback": False,
+                "verification_fallback": False,
+                "provider_fallback": (
+                    bool(state.get("provider_fallback", False))
+                    or retry_briefing.provider_fallback
+                ),
                 "fallback_reason": None,
                 "verification_attempts": 2,
             }
@@ -383,6 +393,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             "verification_passed": False,
                 "final_output_valid": True,
                 "used_fallback": True,
+                "verification_fallback": True,
+                "provider_fallback": bool(state.get("provider_fallback", False)),
                 "fallback_reason": "model_output_failed_verification",
                 "verification_attempts": 2,
         }
@@ -426,6 +438,8 @@ async def generate_and_persist_tactical_brief(
     verification_passed = bool(state.get("verification_passed", True))
     final_output_valid = bool(state.get("final_output_valid", True))
     used_fallback = bool(state.get("used_fallback", False))
+    provider_fallback = bool(state.get("provider_fallback", False))
+    verification_fallback = bool(state.get("verification_fallback", used_fallback))
     fallback_reason = state.get("fallback_reason")
     verification_attempts = int(state.get("verification_attempts", 1))
     debate = {
@@ -442,6 +456,8 @@ async def generate_and_persist_tactical_brief(
         "used_fallback": used_fallback,
         "fallback_reason": fallback_reason,
         "verification_attempts": verification_attempts,
+        "provider_fallback": provider_fallback,
+        "verification_fallback": verification_fallback,
     }
 
     if persist and verdict_text:

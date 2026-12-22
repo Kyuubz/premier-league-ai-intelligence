@@ -1,7 +1,26 @@
 import pytest
 
-from evals.run_eval import run_evaluation
+from evals.run_eval import _grade_facts_independently, run_evaluation
 from src.agent.llm_seam import DeterministicLLM
+
+
+def test_independent_fact_grader_rejects_field_mismatch():
+    facts = {
+        "home_team": "Arsenal",
+        "away_team": "Chelsea",
+        "home_score": 2,
+        "away_score": 1,
+        "home_event_share_pct": 60.0,
+        "final_third_entries": 4,
+    }
+    assert _grade_facts_independently(
+        "Arsenal 2-1 Chelsea with 60% event share and 4 final-third entries.",
+        facts,
+    )
+    assert not _grade_facts_independently(
+        "Arsenal 2-1 Chelsea with 60% event share and 12 final-third entries.",
+        facts,
+    )
 
 
 @pytest.mark.asyncio

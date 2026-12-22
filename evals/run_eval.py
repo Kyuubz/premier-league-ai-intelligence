@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import statistics
 import sys
 import time
@@ -22,7 +23,6 @@ from src.agent.foundry_client import get_tactical_llm
 from src.agent.llm_seam import DeterministicLLM, TacticalLLM
 from src.agent.tactical_graph import (
     PROMPT_VERSION,
-    _verify_claims_against_facts,
     build_tactical_graph,
 )
 from src.db.models import Base
@@ -56,6 +56,9 @@ class EvalCaseResult:
     match_id: str
     source_mode: str
     fact_exact: bool
+    provider_fallback: bool
+    verification_fallback: bool
+    offline_deterministic: bool
     used_fallback: bool
     latency_ms: float
 
@@ -69,6 +72,9 @@ class EvalResults:
     fact_exactness: float
     real_llm_rate: float
     fallback_rate: float
+    provider_fallback_rate: float
+    verification_fallback_rate: float
+    offline_deterministic_rate: float
     p50_latency_ms: float
     p95_latency_ms: float
     passed: bool
@@ -365,6 +371,38 @@ def _build_40_scenarios() -> list[dict[str, Any]]:
     return scenarios + adversarial
 
 
+def _grade_facts_independently(verdict: str, facts: dict[str, Any]) -> bool:
+    text = verdict.lower()
+    home_team = str(facts["home_team"]).lower()
+    away_team = str(facts["away_team"]).lower()
+    if home_team not in text or away_team not in text:
+        return False
+
+    hs = int(facts["home_score"])
+    aws = int(facts["away_score"])
+    if re.search(rf"\b{hs}\s*(?:[-–—]|to)\s*{aws}\b", verdict, re.IGNORECASE) is None:
+        return False
+
+    hp = round(float(facts["home_event_share_pct"]), 1)
+    hp_forms = [f"{hp:.1f}", str(int(hp)) if hp.is_integer() else None]
+    if not any(re.search(rf"(?<!\d){re.escape(form)}\s*%", verdict, re.IGNORECASE) for form in hp_forms if form):
+        return False
+
+    final_third = int(facts["final_third_entries"])
+    if not re.search(
+        rf"\b{final_third}\b[^.;]{{0,40}}final[- ]third entries?",
+        text,
+        re.IGNORECASE,
+    ) and not re.search(
+        rf"final[- ]third entries?[^\d]{{0,40}}\b{final_third}\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return False
+
+    return True
+
+
 async def run_evaluation(
     session_factory: async_sessionmaker[AsyncSession],
     llm: TacticalLLM | None = None,
@@ -422,10 +460,15 @@ async def run_evaluation(
         )
         verdict = state.get("verdict_text", "")
         source_mode = str(state.get("source_mode", "deterministic_grounded"))
-        fact_exact = _verify_claims_against_facts(
-            verdict, facts, retrieved_count=len(state.get('similar_moments', []))
+        fact_exact = _grade_facts_independently(verdict, facts)
+        provider_fallback = bool(state.get("provider_fallback", False))
+        verification_fallback = bool(state.get("verification_fallback", False))
+        offline_deterministic = (
+            mode == "deterministic"
+            and source_mode == "deterministic_grounded"
+            and not provider_fallback
         )
-        used_fallback = not bool(state.get("verification_passed", False))
+        used_fallback = provider_fallback or verification_fallback
 
         results.append(
             EvalCaseResult(
@@ -434,6 +477,9 @@ async def run_evaluation(
                 match_id=match_id,
                 source_mode=source_mode,
                 fact_exact=fact_exact,
+                provider_fallback=provider_fallback,
+                verification_fallback=verification_fallback,
+                offline_deterministic=offline_deterministic,
                 used_fallback=used_fallback,
                 latency_ms=round(latency_ms, 2),
             )
@@ -447,6 +493,15 @@ async def run_evaluation(
         else 0.0
     )
     fallback_rate = sum(1 for r in results if r.used_fallback) / total if total else 1.0
+    provider_fallback_rate = (
+        sum(1 for r in results if r.provider_fallback) / total if total else 1.0
+    )
+    verification_fallback_rate = (
+        sum(1 for r in results if r.verification_fallback) / total if total else 1.0
+    )
+    offline_deterministic_rate = (
+        sum(1 for r in results if r.offline_deterministic) / total if total else 0.0
+    )
     latencies = sorted(r.latency_ms for r in results)
     p50_latency = statistics.median(latencies) if latencies else 0.0
     p95_idx = max(0, int(0.95 * (len(latencies) - 1)))
@@ -468,6 +523,9 @@ async def run_evaluation(
         fact_exactness=round(fact_exactness, 4),
         real_llm_rate=round(real_llm_rate, 4),
         fallback_rate=round(fallback_rate, 4),
+        provider_fallback_rate=round(provider_fallback_rate, 4),
+        verification_fallback_rate=round(verification_fallback_rate, 4),
+        offline_deterministic_rate=round(offline_deterministic_rate, 4),
         p50_latency_ms=round(p50_latency, 2),
         p95_latency_ms=round(p95_latency, 2),
         passed=passed,
