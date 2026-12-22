@@ -8,6 +8,7 @@ from azure.servicebus import NEXT_AVAILABLE_SESSION
 from sqlalchemy import select
 
 from src.db.models import MatchStateSnapshot
+from src.messaging.consumer import MatchSessionWorker
 from src.messaging.servicebus_adapter import (
     StructuredJsonFormatter,
     run_worker_loop,
@@ -140,6 +141,24 @@ async def test_shutdown(throwaway_session_factory):
         ).scalar_one()
     assert snap.home_score == 1
     assert snap.away_score == 0
+
+
+@pytest.mark.asyncio
+async def test_pending_summary_finishes_when_session_drained():
+    worker = MatchSessionWorker(lambda: None)
+    pending_finished = asyncio.Event()
+
+    async def pending_summary():
+        await asyncio.sleep(0.01)
+        pending_finished.set()
+
+    task = asyncio.create_task(pending_summary())
+    worker._summary_tasks.add(task)
+    task.add_done_callback(worker._summary_tasks.discard)
+
+    await worker.drain_summary_tasks()
+
+    assert pending_finished.is_set()
 
 class _StubFoundryLLM:
     @property

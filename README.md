@@ -30,6 +30,8 @@ locust -f locustfile.py --headless -u 10 -r 2 -t 30s --host http://localhost:800
 - **Event Share vs. Possession:** Tactical state metrics report **event share** (percentage of tracked match events attributed to each team), not optical ball-in-play possession time.
 - **Buffered Synthesis Delivery:** `/api/v1/matches/{match_id}/stream` generates and verifies the full tactical verdict before streaming word-by-word SSE chunks, so first-byte latency reflects complete graph execution on cache misses.
 
+- **Best-Effort Summary Tasks:** High-impact summaries are in-memory, bounded background work. The worker drains pending summary tasks for up to 10 seconds when a Service Bus session is released; timed-out work is not recoverable automatically and is not acknowledged by the broker as summary work. Durable replay is a planned follow-up for missed work.
+
 ## Implemented vs. Planned
 
 | Capability | Status | Details |

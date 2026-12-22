@@ -108,32 +108,45 @@ async def run_live_session_worker(
     queue_name: str | None = None,
     max_wait_time: float = 5.0,
     lock_renewer_factory: Callable[[], Any] = AutoLockRenewer,
+    summary_timeout_sec: float = 10.0,
 ) -> dict[str, int]:
     """Accepts a session (defaulting to NEXT_AVAILABLE_SESSION), renews locks, and drains available messages."""
     resolved_queue = queue_name or os.getenv("AZURE_SERVICEBUS_QUEUE_NAME", "match-events-fifo")
     worker = MatchSessionWorker(session_factory)
 
     async def _consume(sb_client: Any) -> dict[str, int]:
-        async with (
-            lock_renewer_factory() as renewer,
-            sb_client.get_queue_receiver(
-                queue_name=resolved_queue,
-                session_id=session_id,
-                max_wait_time=max_wait_time,
-            ) as receiver,
-        ):
-            session_obj = getattr(receiver, "session", None)
-            if session_obj is not None:
-                renewer.register(receiver, session_obj, max_lock_renewal_duration=300)
+        try:
+            async with (
+                lock_renewer_factory() as renewer,
+                sb_client.get_queue_receiver(
+                    queue_name=resolved_queue,
+                    session_id=session_id,
+                    max_wait_time=max_wait_time,
+                ) as receiver,
+            ):
+                session_obj = getattr(receiver, "session", None)
+                if session_obj is not None:
+                    renewer.register(receiver, session_obj, max_lock_renewal_duration=300)
 
-            adapter = AzureServiceBusSessionAdapter(receiver, lock_renewer=renewer)
-            counts = await worker.drain_session(adapter, batch_size=25, wait_time=1.0)
-            active_session = getattr(session_obj, "session_id", str(session_id))
-            logger.info(
-                "Drained Service Bus session",
-                extra={"session_id": active_session, "queue_name": resolved_queue, **counts},
-            )
-            return counts
+                adapter = AzureServiceBusSessionAdapter(receiver, lock_renewer=renewer)
+                counts = await worker.drain_session(adapter, batch_size=25, wait_time=1.0)
+                active_session = getattr(session_obj, "session_id", str(session_id))
+                logger.info(
+                    "Drained Service Bus session",
+                    extra={"session_id": active_session, "queue_name": resolved_queue, **counts},
+                )
+                return counts
+        finally:
+            try:
+                await asyncio.wait_for(
+                    worker.drain_summary_tasks(),
+                    timeout=summary_timeout_sec,
+                )
+            except TimeoutError:
+                logger.warning(
+                    "Timed out draining best-effort summary tasks",
+                    extra={"session_id": str(session_id), "queue_name": resolved_queue},
+                )
 
     if client is not None:
         return await _consume(client)
@@ -151,6 +164,7 @@ async def run_worker_loop(
     queue_name: str | None = None,
     max_wait_time: float = 5.0,
     lock_renewer_factory: Callable[[], Any] = AutoLockRenewer,
+    summary_timeout_sec: float = 10.0,
 ) -> None:
     """Continuously accepts NEXT_AVAILABLE_SESSION until stop_event is triggered (SIGTERM/SIGINT)."""
     shutdown = stop_event or asyncio.Event()
@@ -167,6 +181,7 @@ async def run_worker_loop(
                     queue_name=resolved_queue,
                     max_wait_time=max_wait_time,
                     lock_renewer_factory=lock_renewer_factory,
+                    summary_timeout_sec=summary_timeout_sec,
                 )
             except OperationTimeoutError:
                 continue
