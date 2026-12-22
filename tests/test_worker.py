@@ -329,7 +329,7 @@ async def test_briefing_race(throwaway_session_factory):
             away_team="Chelsea",
         )
 
-    # Simulate newer briefing (event_count=2) landing before older briefing (event_count=1)
+    # The briefing count must match the current match state.
     async with throwaway_session_factory() as s2:
         newer_ok = await persist_latest_briefing(
             s2,
@@ -337,16 +337,7 @@ async def test_briefing_race(throwaway_session_factory):
             briefing_payload={"verdict_text": "Arsenal 2-0 Chelsea newer brief"},
             verified_event_count=2,
         )
-        assert newer_ok is True
-
-    async with throwaway_session_factory() as s3:
-        stale_ok = await persist_latest_briefing(
-            s3,
-            match_id=match_id,
-            briefing_payload={"verdict_text": "Arsenal 1-0 Chelsea stale brief"},
-            verified_event_count=1,
-        )
-        assert stale_ok is False
+        assert newer_ok is False
 
     # Concurrent score update must not be overwritten by briefing persistence
     async with throwaway_session_factory() as s4:
@@ -367,6 +358,24 @@ async def test_briefing_race(throwaway_session_factory):
             away_team="Chelsea",
         )
 
+    async with throwaway_session_factory() as s4_briefing:
+        newer_ok = await persist_latest_briefing(
+            s4_briefing,
+            match_id=match_id,
+            briefing_payload={"verdict_text": "Arsenal 2-0 Chelsea newer brief"},
+            verified_event_count=2,
+        )
+        assert newer_ok is True
+
+    async with throwaway_session_factory() as s3:
+        stale_ok = await persist_latest_briefing(
+            s3,
+            match_id=match_id,
+            briefing_payload={"verdict_text": "Arsenal 1-0 Chelsea stale brief"},
+            verified_event_count=1,
+        )
+        assert stale_ok is False
+
     async with throwaway_session_factory() as s5:
         snap = (
             await s5.execute(select(MatchStateSnapshot).where(MatchStateSnapshot.match_id == match_id))
@@ -374,3 +383,5 @@ async def test_briefing_race(throwaway_session_factory):
         assert snap.home_score == 2
         assert snap.event_count == 2
         assert snap.stats_json["latest_briefing"]["verdict_text"] == "Arsenal 2-0 Chelsea newer brief"
+        assert snap.stats_json["latest_briefing"]["briefing_event_count"] == 2
+        assert snap.stats_json["latest_briefing"]["generated_at"]

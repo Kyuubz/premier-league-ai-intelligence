@@ -192,6 +192,9 @@ async def test_api_state(throwaway_session_factory):
         assert "Arsenal 1-0 Chelsea" in data["latest_verdict"]
         assert "final-third entries" in data["latest_debate"]["attack"]
         assert "territory split" in data["latest_debate"]["defense"]
+        assert data["briefing_event_count"] == data["current_event_count"]
+        assert data["is_stale"] is False
+        assert data["generated_at"] is not None
     finally:
         app.dependency_overrides.clear()
 
