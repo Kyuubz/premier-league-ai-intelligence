@@ -60,6 +60,12 @@ jobs:
       - name: Run tactical eval suite
         run: python -m evals.run_eval --mode deterministic --strict
 
+      - name: Container smoke test (GET /healthz and GET /)
+        env:
+          RUN_CONTAINER_SMOKE: "1"
+          CONTAINER_SMOKE_DATABASE_URL: postgresql+asyncpg://tactical:tactical_dev_password@host.docker.internal:5432/tactical_engine
+        run: pytest -v tests/test_infra.py -k test_container_smoke_healthz_and_dashboard
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:

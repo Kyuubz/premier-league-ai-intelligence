@@ -21,6 +21,7 @@ RUN pip install --no-cache /wheels/* && rm -rf /wheels
 COPY alembic.ini .
 COPY alembic/ ./alembic/
 COPY src/ ./src/
+COPY static/ ./static/
 
 USER appuser
 EXPOSE 8000

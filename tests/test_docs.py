@@ -34,6 +34,16 @@ async def test_livez():
 
 
 @pytest.mark.asyncio
+async def test_dashboard_root():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+    assert "Inside the Game" in resp.text
+
+
+@pytest.mark.asyncio
 async def test_livez_succeeds_when_database_is_unhealthy():
     class FailingDatabaseSession:
         async def execute(self, _statement):

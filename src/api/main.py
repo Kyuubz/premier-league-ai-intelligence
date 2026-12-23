@@ -234,7 +234,10 @@ DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 
 @app.get("/", include_in_schema=False)
 async def tactical_overlay() -> FileResponse:
-    return FileResponse(str(STATIC_DIR / "index.html"))
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(status_code=404, detail="Dashboard static/index.html not found.")
+    return FileResponse(str(index_path))
 
 
 @app.get("/healthz")
