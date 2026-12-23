@@ -11,14 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.agent.llm_seam import (
     DeterministicLLM,
     EmbeddingUnavailableError,
+    TacticalBriefing,
     TacticalLLM,
+    claims_from_exact_facts,
+    compose_grounded_verdict,
 )
 from src.db.models import MatchEventRecord, MatchStateSnapshot
 from src.db.repository import compute_event_share, find_similar_tactical_moments
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v2.1-grounded"
+PROMPT_VERSION = "v2.2-structured-guardrails"
 
 
 class TacticalGraphState(TypedDict, total=False):
@@ -31,6 +34,7 @@ class TacticalGraphState(TypedDict, total=False):
     defender_notes: str
     attacker_thesis: str
     defender_thesis: str
+    tactical_commentary: str
     verdict_text: str
     source_mode: str
     factual_claims: dict[str, Any]
@@ -62,6 +66,107 @@ def _allowed_fact_numbers(exact_facts: dict[str, Any]) -> set[float]:
             if fval.is_integer():
                 allowed.add(float(int(fval)))
     return allowed
+
+
+def _strip_team_names(text: str, exact_facts: dict[str, Any]) -> str:
+    cleaned = text
+    for key in ("home_team", "away_team"):
+        team = str(exact_facts.get(key, "")).strip()
+        if team:
+            cleaned = re.sub(re.escape(team), "TEAM", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def _verify_metric_context_bindings(
+    text: str,
+    exact_facts: dict[str, Any],
+    *,
+    retrieved_count: int | None = None,
+) -> bool:
+    if not text or not text.strip():
+        return True
+
+    home_team = str(exact_facts.get("home_team", "")).strip()
+    away_team = str(exact_facts.get("away_team", "")).strip()
+
+    if "home_score" in exact_facts and "away_score" in exact_facts:
+        hs = int(exact_facts["home_score"])
+        aws = int(exact_facts["away_score"])
+        if hs != aws and home_team and away_team:
+            swapped_pat = re.compile(
+                rf"\b{re.escape(away_team)}\b\s+{hs}\s*(?:[-\u2013\u2014]|to)\s*{aws}\s+"
+                rf"\b{re.escape(home_team)}\b",
+                re.IGNORECASE,
+            )
+            if swapped_pat.search(text):
+                return False
+
+            trailing_team = away_team if hs > aws else home_team
+            trail_lead_pat = re.compile(
+                rf"\b{re.escape(trailing_team)}\b\s+(?:lead|leads|leading|ahead)\b",
+                re.IGNORECASE,
+            )
+            if trail_lead_pat.search(text):
+                return False
+
+    if home_team and away_team and "home_event_share_pct" in exact_facts and "away_event_share_pct" in exact_facts:
+        hp = round(float(exact_facts["home_event_share_pct"]), 1)
+        ap = round(float(exact_facts["away_event_share_pct"]), 1)
+        if hp != ap:
+            for team_name, expected_pct in ((home_team, hp), (away_team, ap)):
+                team_pct_before = re.compile(
+                    rf"\b{re.escape(team_name)}\b"
+                    rf"(?:\s+(?:at|with|holding|holds|on|owns|controlling|controls))?"
+                    rf"\s+(\d+(?:\.\d+)?)\s*%",
+                    re.IGNORECASE,
+                )
+                team_pct_after = re.compile(
+                    rf"(?<!\d)(\d+(?:\.\d+)?)\s*%\s+(?:for|to|by)\s+\b{re.escape(team_name)}\b",
+                    re.IGNORECASE,
+                )
+                for match in (*team_pct_before.finditer(text), *team_pct_after.finditer(text)):
+                    if round(float(match.group(1)), 1) != expected_pct:
+                        return False
+
+    metric_bindings = (
+        ("final_third_entries", (r"final[-\s]third entries?", r"entries?\s+(?:in|into|through)\s+(?:the\s+)?final[-\s]third")),
+        ("verified_event_count", (r"tracked (?:actions?|events?)", r"verified (?:actions?|events?)")),
+    )
+    for metric_key, patterns in metric_bindings:
+        if metric_key not in exact_facts:
+            continue
+        expected_val = round(float(exact_facts[metric_key]), 1)
+        for pattern in patterns:
+            before_pat = re.compile(rf"(?<!\d)(\d+(?:\.\d+)?)\s+(?:{pattern})", re.IGNORECASE)
+            after_pat = re.compile(rf"(?:{pattern})\s*(?::|of|=|at|is|are)?\s*(?<!\d)(\d+(?:\.\d+)?)", re.IGNORECASE)
+            for match in (*before_pat.finditer(text), *after_pat.finditer(text)):
+                if round(float(match.group(1)), 1) != expected_val:
+                    return False
+
+    if retrieved_count is not None:
+        prec_before = re.compile(r"(?<!\d)(\d+(?:\.\d+)?)\s+retrieved precedents?", re.IGNORECASE)
+        prec_after = re.compile(r"retrieved precedents?\s*(?::|of|=)?\s*(?<!\d)(\d+(?:\.\d+)?)", re.IGNORECASE)
+        for match in (*prec_before.finditer(text), *prec_after.finditer(text)):
+            if round(float(match.group(1)), 1) != round(float(retrieved_count), 1):
+                return False
+
+    allowed_pcts = {
+        round(float(exact_facts[key]), 1)
+        for key in ("home_event_share_pct", "away_event_share_pct")
+        if key in exact_facts
+    }
+    for pct_match in re.finditer(r"(?<!\d)(\d+(?:\.\d+)?)\s*%", text):
+        if round(float(pct_match.group(1)), 1) not in allowed_pcts:
+            return False
+
+    allowed_nums = _allowed_fact_numbers(exact_facts)
+    if retrieved_count is not None:
+        allowed_nums.add(float(retrieved_count))
+    scrubbed = _strip_team_names(text, exact_facts)
+    for raw_num in re.findall(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?", scrubbed):
+        if round(float(raw_num), 1) not in allowed_nums:
+            return False
+    return True
 
 
 def _verify_claims_against_facts(
@@ -104,56 +209,35 @@ def _verify_claims_against_facts(
         if not poss_pat.search(text):
             return False
 
-    for metric_key, metric_patterns in (
-        (
-            "final_third_entries",
-            (
-                r"final[- ]third entries?",
-                r"entries?\s+(?:in|through)\s+(?:the\s+)?final[- ]third",
-            ),
-        ),
-        (
-            "verified_event_count",
-            (
-                r"tracked (?:actions|events)",
-                r"verified (?:actions|events)",
-            ),
-        ),
-    ):
-        if metric_key not in exact_facts:
-            continue
-        expected = round(float(exact_facts[metric_key]), 1)
-        for pattern in metric_patterns:
-            metric_pat = re.compile(
-                rf"(?<!\d)(\d+(?:\.\d+)?)\s+(?:{pattern})",
-                re.IGNORECASE,
-            )
-            reverse_pat = re.compile(
-                rf"(?:{pattern})[^.!;]{{0,20}}(?<!\d)(\d+(?:\.\d+)?)",
-                re.IGNORECASE,
-            )
-            for match in (*metric_pat.finditer(text), *reverse_pat.finditer(text)):
-                if round(float(match.group(1)), 1) != expected:
-                    return False
-
-    allowed_nums = _allowed_fact_numbers(exact_facts)
-    if retrieved_count is not None:
-        allowed_nums.add(float(retrieved_count))
-
-    for raw_num in re.findall(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?", text):
-        parsed = round(float(raw_num), 1)
-        if parsed not in allowed_nums:
-            return False
-
-    return True
+    return _verify_metric_context_bindings(
+        text,
+        exact_facts,
+        retrieved_count=retrieved_count,
+    )
 
 
 def _verify_structured_claims(
     claims: dict[str, Any] | None,
     exact_facts: dict[str, Any],
+    *,
+    require_present: bool = False,
 ) -> bool:
     if claims is None:
-        return True
+        return not require_present
+
+    required_keys = {
+        "scoreline",
+        "home_team",
+        "away_team",
+        "home_score",
+        "away_score",
+        "home_event_share_pct",
+        "away_event_share_pct",
+        "verified_event_count",
+        "final_third_entries",
+    }
+    if not required_keys.issubset(claims):
+        return False
 
     expected = {
         "scoreline": str(exact_facts["scoreline"]),
@@ -166,10 +250,75 @@ def _verify_structured_claims(
         "verified_event_count": int(exact_facts["verified_event_count"]),
         "final_third_entries": int(exact_facts["final_third_entries"]),
     }
-    actual = dict(claims)
-    actual["home_event_share_pct"] = round(actual["home_event_share_pct"], 1)
-    actual["away_event_share_pct"] = round(actual["away_event_share_pct"], 1)
+    try:
+        actual = {
+            "scoreline": str(claims["scoreline"]),
+            "home_team": str(claims["home_team"]),
+            "away_team": str(claims["away_team"]),
+            "home_score": int(claims["home_score"]),
+            "away_score": int(claims["away_score"]),
+            "home_event_share_pct": round(float(claims["home_event_share_pct"]), 1),
+            "away_event_share_pct": round(float(claims["away_event_share_pct"]), 1),
+            "verified_event_count": int(claims["verified_event_count"]),
+            "final_third_entries": int(claims["final_third_entries"]),
+        }
+    except (TypeError, ValueError):
+        return False
     return actual == expected
+
+
+def _finalize_and_validate_candidate(
+    *,
+    factual_claims: dict[str, Any] | None,
+    tactical_commentary: str,
+    raw_verdict_text: str,
+    attacker_thesis: str,
+    defender_thesis: str,
+    exact_facts: dict[str, Any],
+    retrieved_count: int,
+) -> tuple[bool, str, dict[str, Any]]:
+    if factual_claims is not None:
+        if not _verify_structured_claims(
+            factual_claims,
+            exact_facts,
+            require_present=True,
+        ):
+            return False, "", {}
+        commentary = tactical_commentary.strip() or raw_verdict_text.strip()
+        if not _verify_metric_context_bindings(
+            commentary,
+            exact_facts,
+            retrieved_count=retrieved_count,
+        ):
+            return False, "", {}
+        rendered_verdict = compose_grounded_verdict(factual_claims, commentary)
+        resolved_claims = factual_claims
+    else:
+        if not _verify_claims_against_facts(
+            raw_verdict_text,
+            exact_facts,
+            retrieved_count=retrieved_count,
+        ):
+            return False, "", {}
+        rendered_verdict = raw_verdict_text
+        resolved_claims = claims_from_exact_facts(exact_facts).model_dump()
+
+    for field_text in (attacker_thesis, defender_thesis):
+        if not _verify_metric_context_bindings(
+            field_text,
+            exact_facts,
+            retrieved_count=retrieved_count,
+        ):
+            return False, "", {}
+
+    if not _verify_claims_against_facts(
+        rendered_verdict,
+        exact_facts,
+        retrieved_count=retrieved_count,
+    ):
+        return False, "", {}
+
+    return True, rendered_verdict, resolved_claims
 
 
 def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = None):
@@ -294,7 +443,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         return {"defender_notes": notes}
 
     async def synthesizer(state: TacticalGraphState) -> dict[str, Any]:
-        briefing = await active_llm.synthesize(
+        briefing: TacticalBriefing = await active_llm.synthesize(
             question=state.get("question", "Provide live tactical analysis"),
             exact_facts=state["exact_facts"],
             similar_moments=state.get("similar_moments", []),
@@ -304,6 +453,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         return {
             "attacker_thesis": briefing.attacker_thesis,
             "defender_thesis": briefing.defender_thesis,
+            "tactical_commentary": briefing.tactical_commentary,
             "verdict_text": briefing.verdict_text,
             "source_mode": briefing.source_mode,
             "factual_claims": (
@@ -316,20 +466,21 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
 
     async def verify_claims(state: TacticalGraphState) -> dict[str, Any]:
         facts = state["exact_facts"]
-        verdict = state.get("verdict_text", "")
-        structured_valid = _verify_structured_claims(
-            state.get("factual_claims"),
-            facts,
+        retrieved_count = len(state.get("similar_moments", []))
+
+        ok, rendered_verdict, resolved_claims = _finalize_and_validate_candidate(
+            factual_claims=state.get("factual_claims"),
+            tactical_commentary=state.get("tactical_commentary", ""),
+            raw_verdict_text=state.get("verdict_text", ""),
+            attacker_thesis=state.get("attacker_thesis", ""),
+            defender_thesis=state.get("defender_thesis", ""),
+            exact_facts=facts,
+            retrieved_count=retrieved_count,
         )
-        if (
-            structured_valid
-            and _verify_claims_against_facts(
-                verdict,
-                facts,
-                retrieved_count=len(state.get("similar_moments", [])),
-            )
-        ):
+        if ok:
             return {
+                "verdict_text": rendered_verdict,
+                "factual_claims": resolved_claims,
                 "verification_passed": True,
                 "final_output_valid": True,
                 "used_fallback": False,
@@ -342,33 +493,37 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         retry_briefing = await active_llm.synthesize(
             question=(
                 f"{state.get('question', '')} "
-                f"(STRICT: Must cite exact scoreline '{facts['scoreline']}' and possession '{facts['home_event_share_pct']}%')"
+                f"(STRICT: Populate factual_claims exactly from exact_facts for "
+                f"'{facts['scoreline']}' and '{facts['home_event_share_pct']}%' event share, "
+                f"and keep tactical_commentary qualitative without mismatched numbers.)"
             ),
             exact_facts=facts,
             similar_moments=state.get("similar_moments", []),
             attacker_notes=state.get("attacker_notes", ""),
             defender_notes=state.get("defender_notes", ""),
         )
-        if _verify_claims_against_facts(retry_briefing.verdict_text, facts, retrieved_count=len(state.get('similar_moments', []))):
-            retry_claims_valid = _verify_structured_claims(
-                (
-                    retry_briefing.factual_claims.model_dump()
-                    if retry_briefing.factual_claims is not None
-                    else None
-                ),
-                facts,
-            )
-        else:
-            retry_claims_valid = False
-        if retry_claims_valid:
+        retry_claims_dict = (
+            retry_briefing.factual_claims.model_dump()
+            if retry_briefing.factual_claims is not None
+            else None
+        )
+        retry_ok, retry_verdict, retry_resolved_claims = _finalize_and_validate_candidate(
+            factual_claims=retry_claims_dict,
+            tactical_commentary=retry_briefing.tactical_commentary,
+            raw_verdict_text=retry_briefing.verdict_text,
+            attacker_thesis=retry_briefing.attacker_thesis,
+            defender_thesis=retry_briefing.defender_thesis,
+            exact_facts=facts,
+            retrieved_count=retrieved_count,
+        )
+        if retry_ok:
             return {
                 "attacker_thesis": retry_briefing.attacker_thesis,
                 "defender_thesis": retry_briefing.defender_thesis,
-                "verdict_text": retry_briefing.verdict_text,
+                "tactical_commentary": retry_briefing.tactical_commentary,
+                "verdict_text": retry_verdict,
                 "source_mode": retry_briefing.source_mode,
-                "factual_claims": retry_briefing.factual_claims.model_dump()
-                if retry_briefing.factual_claims is not None
-                else None,
+                "factual_claims": retry_resolved_claims,
                 "verification_passed": True,
                 "final_output_valid": True,
                 "used_fallback": False,
@@ -391,6 +546,7 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
         return {
             "attacker_thesis": safe_briefing.attacker_thesis,
             "defender_thesis": safe_briefing.defender_thesis,
+            "tactical_commentary": safe_briefing.tactical_commentary,
             "verdict_text": safe_briefing.verdict_text,
             "source_mode": safe_briefing.source_mode,
             "factual_claims": (

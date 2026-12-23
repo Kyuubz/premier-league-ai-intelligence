@@ -27,7 +27,8 @@ class TacticalBriefing(BaseModel):
     headline: str = Field(min_length=1)
     attacker_thesis: str = Field(min_length=1)
     defender_thesis: str = Field(min_length=1)
-    verdict_text: str = Field(min_length=1)
+    tactical_commentary: str = Field(default="")
+    verdict_text: str = Field(default="")
     source_mode: str = Field(default="deterministic_grounded")
     factual_claims: TacticalFactualClaims | None = None
     provider_fallback: bool = False
@@ -47,6 +48,33 @@ def claims_from_exact_facts(exact_facts: dict[str, Any]) -> TacticalFactualClaim
     )
 
 
+def render_verified_facts_header(
+    claims: TacticalFactualClaims | dict[str, Any],
+) -> str:
+    data = claims.model_dump() if isinstance(claims, TacticalFactualClaims) else claims
+    home_pct = round(float(data["home_event_share_pct"]), 1)
+    away_pct = round(float(data["away_event_share_pct"]), 1)
+    return (
+        f"Verified Scoreline: {data['home_team']} {int(data['home_score'])}-"
+        f"{int(data['away_score'])} {data['away_team']}. "
+        f"Event Share: {data['home_team']} {home_pct:.1f}% vs "
+        f"{data['away_team']} {away_pct:.1f}%. "
+        f"Tracked Actions: {int(data['verified_event_count'])}; "
+        f"Final-Third Entries: {int(data['final_third_entries'])}."
+    )
+
+
+def compose_grounded_verdict(
+    claims: TacticalFactualClaims | dict[str, Any],
+    commentary: str,
+) -> str:
+    header = render_verified_facts_header(claims)
+    clean_commentary = (commentary or "").strip()
+    if not clean_commentary:
+        return header
+    return f"{header} Tactical Analysis: {clean_commentary}"
+
+
 def render_trusted_verdict(
     exact_facts: dict[str, Any],
     *,
@@ -54,13 +82,10 @@ def render_trusted_verdict(
     defender_notes: str,
     retrieved_count: int,
 ) -> str:
+    claims = claims_from_exact_facts(exact_facts)
+    header = render_verified_facts_header(claims)
     return (
-        f"Verified Scoreline: {exact_facts['scoreline']}. "
-        f"Possession Split: {exact_facts['home_team']} "
-        f"{exact_facts['home_event_share_pct']}% vs "
-        f"{exact_facts['away_team']} {exact_facts['away_event_share_pct']}%. "
-        f"Tracked Actions: {exact_facts['verified_event_count']}; "
-        f"Final-Third Entries: {exact_facts['final_third_entries']}. "
+        f"{header} "
         f"Attacker View: {attacker_notes} "
         f"Defender View: {defender_notes} "
         f"Retrieved Precedents: {retrieved_count}."
@@ -120,18 +145,20 @@ class DeterministicLLM:
         key_player = exact_facts.get("latest_key_player", "N/A")
         latest_type = exact_facts.get("latest_event_type", "N/A")
 
+        claims = claims_from_exact_facts(exact_facts)
         headline = f"{scoreline} ({total_events} verified events)"
-        trusted_verdict = render_trusted_verdict(
-            exact_facts,
-            attacker_notes=attacker_notes,
-            defender_notes=defender_notes,
-            retrieved_count=len(similar_moments),
+        commentary = (
+            f"Attacker View: {attacker_notes} "
+            f"Defender View: {defender_notes} "
+            f"Retrieved Precedents: {len(similar_moments)}. "
+            f"Latest Action: {latest_type} by {key_player}."
         )
-        verdict = f"{trusted_verdict} Latest Action: {latest_type} by {key_player}."
+        verdict = compose_grounded_verdict(claims, commentary)
         return TacticalBriefing(
             headline=headline,
             attacker_thesis=attacker_notes,
             defender_thesis=defender_notes,
+            tactical_commentary=commentary,
             verdict_text=verdict,
             source_mode="deterministic_grounded",
             factual_claims=claims_from_exact_facts(exact_facts),

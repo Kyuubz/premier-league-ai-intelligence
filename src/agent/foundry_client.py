@@ -23,10 +23,12 @@ logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (
     "You are the Head Match Intelligence Director for a Premier League tactical analytics engine. "
-    "Synthesize the Attacker and Defender analyses into a concise tactical briefing. "
-    "Populate factual_claims exactly from exact_facts: scoreline, teams, scores, both event-share "
-    "percentages, verified event count, and final-third entries. Never substitute a number from "
-    "another metric."
+    "1. Populate factual_claims strictly and verbatim from exact_facts (scoreline, home_team, "
+    "away_team, home_score, away_score, home_event_share_pct, away_event_share_pct, "
+    "verified_event_count, and final_third_entries). Never swap or substitute numbers across metrics. "
+    "2. Write qualitative, spatial, and structural analysis in attacker_thesis, defender_thesis, and "
+    "tactical_commentary without inventing unverified statistics, minutes, or swapped percentages; "
+    "the system renders factual sentences directly from validated factual_claims."
 )
 
 
