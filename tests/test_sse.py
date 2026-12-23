@@ -317,3 +317,61 @@ async def test_stream_guards_worker_cache_and_rate_limit(throwaway_session_facto
     finally:
         app.dependency_overrides.clear()
         reset_stream_guards()
+
+
+@pytest.mark.asyncio
+async def test_stream_custom_question_uncached_no_tx_conflict(
+    throwaway_session_factory, monkeypatch
+):
+    from src.api.main import reset_stream_guards
+
+    reset_stream_guards()
+    monkeypatch.delenv("FOUNDRY_PROJECT_ENDPOINT", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("STREAM_API_KEY", raising=False)
+    monkeypatch.setenv("STREAM_RATE_LIMIT_PER_MIN", "0")
+
+    match_id = "test_uncached_custom_q_tx"
+    async with throwaway_session_factory() as s:
+        await ingest_event_idempotent(
+            s,
+            {
+                "event_id": "evt_tx_1",
+                "match_id": match_id,
+                "event_type": "GOAL",
+                "team_name": "Arsenal",
+                "player_name": "Bukayo Saka",
+                "match_clock_sec": 300.0,
+                "start_x": 110.0,
+                "start_y": 38.0,
+            },
+            home_team="Arsenal",
+            away_team="Chelsea",
+        )
+
+    async def override_get_db():
+        async with throwaway_session_factory() as s:
+            yield s
+
+    app.dependency_overrides[get_db_session] = override_get_db
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            async with client.stream(
+                "GET",
+                f"/api/v1/matches/{match_id}/stream",
+                params={"question": "How dangerous was Arsenal on the right wing?"},
+            ) as resp:
+                assert resp.status_code == 200
+                assert "text/event-stream" in resp.headers["content-type"]
+                lines = [line async for line in resp.aiter_lines() if line.startswith("data: ")]
+                events = [json.loads(line.removeprefix("data: ")) for line in lines]
+
+        facts_event = next(e for e in events if e["type"] == "facts")
+        full_text = "".join(e["content"] for e in events if e["type"] == "token")
+        assert facts_event["data"]["scoreline"] == "Arsenal 1-0 Chelsea"
+        assert "Arsenal 1-0 Chelsea" in full_text
+        assert events[-1]["type"] == "done"
+    finally:
+        app.dependency_overrides.clear()
+        reset_stream_guards()

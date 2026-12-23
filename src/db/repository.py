@@ -211,8 +211,6 @@ async def persist_latest_briefing(
     clobbering concurrent score/event_count mutations, and rejects stale briefings
     generated from an earlier event_count snapshot.
     """
-    if session.in_transaction():
-        await session.commit()
     async with session.begin():
         snap = (
             await session.execute(

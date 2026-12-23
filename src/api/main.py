@@ -379,6 +379,8 @@ async def stream_tactical_brief(
 
     normalized_q = question.strip() or DEFAULT_STREAM_QUESTION
     event_count, worker_result = await _load_worker_briefing_if_current(session, match_id)
+    if session.in_transaction():
+        await session.rollback()
 
     if worker_result is not None and normalized_q == DEFAULT_STREAM_QUESTION:
         result = worker_result
