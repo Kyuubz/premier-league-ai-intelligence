@@ -101,10 +101,6 @@ class MatchSessionWorker:
             away = event.away_team or self.away_team
             if not home or not away:
                 raise ValueError("home_team and away_team are required to open a match session")
-            home = event.home_team or self.home_team
-            away = event.away_team or self.away_team
-            if not home or not away:
-                raise ValueError("home_team and away_team are required to open a match session")
         except (ValidationError, TypeError, ValueError) as exc:
             logger.warning("Dead-lettering poison-pill message %s: %s", message.message_id, exc)
             await receiver.dead_letter_message(
