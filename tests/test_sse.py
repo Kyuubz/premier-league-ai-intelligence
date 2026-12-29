@@ -55,7 +55,8 @@ async def test_stream(throwaway_session_factory, monkeypatch):
         assert facts_event["data"]["scoreline"] == "Croatia 1-0 France"
         assert facts_event["data"]["verified_event_count"] == 1
         assert "Croatia 1-0 France" in full_text
-        assert "Luka Modrić" in full_text
+        assert "Verified Scoreline: Croatia 1-0 France." in full_text
+        assert "Tactical Analysis:" in full_text
         assert events[-1]["type"] == "done"
     finally:
         app.dependency_overrides.clear()
