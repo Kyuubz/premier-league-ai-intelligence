@@ -57,6 +57,7 @@ terraform apply -var image_tag=<sha>
 - **In-Memory Rate Limiter & Stream Cache:** `_RATE_LIMIT_BUCKETS` and `_STREAM_CACHE` live in process memory (`src/api/main.py`), so limits and TTL caches are per-replica rather than shared across horizontally scaled Container App instances.
 - **Event Share Proxy:** Team control is derived from tracked event counts (`home_event_share_pct` / `away_event_share_pct`) rather than optical tracking possession duration.
 - **Same-Match Vector Precedents:** `retrieve_moments` filters `pgvector` HNSW lookups to the active `match_id` and active `embedding_model`, so cross-fixture tactical retrieval is not yet enabled.
+- **Infrastructure Credentials & Network Exposure:** Terraform uses the ACR admin user, exposes Service Bus through a connection string, and creates a public PostgreSQL server with an `0.0.0.0` firewall rule; production hardening should replace these defaults with managed identity/private connectivity.
 
 ## Project Structure
 
