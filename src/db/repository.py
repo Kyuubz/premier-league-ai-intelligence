@@ -161,7 +161,12 @@ async def save_tactical_summary(
     embedding: list[float],
     embedding_model: str = "deterministic-sha256-v1",
 ) -> None:
-    async with session.begin():
+    transaction_context = (
+        session.begin_nested()
+        if session.in_transaction()
+        else session.begin()
+    )
+    async with transaction_context:
         stmt = (
             pg_insert(TacticalSummaryRecord)
             .values(
@@ -211,7 +216,12 @@ async def persist_latest_briefing(
     clobbering concurrent score/event_count mutations, and rejects stale briefings
     generated from an earlier event_count snapshot.
     """
-    async with session.begin():
+    transaction_context = (
+        session.begin_nested()
+        if session.in_transaction()
+        else session.begin()
+    )
+    async with transaction_context:
         snap = (
             await session.execute(
                 select(MatchStateSnapshot)

@@ -424,6 +424,8 @@ def build_tactical_graph(db_session: AsyncSession, llm: TacticalLLM | None = Non
             }
             for r in rows
         ]
+        if db_session.in_transaction():
+            await db_session.rollback()
         return {"similar_moments": moments}
 
     async def attacker_lens(state: TacticalGraphState) -> dict[str, Any]:
