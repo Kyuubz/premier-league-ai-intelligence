@@ -18,7 +18,6 @@ variable "location" {
 variable "image_tag" {
   description = "Pinned container image tag deployed to Azure Container Apps"
   type        = string
-  default     = "v0.2.1"
 }
 
 variable "postgres_admin_login" {
