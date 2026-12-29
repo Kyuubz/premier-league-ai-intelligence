@@ -74,7 +74,10 @@ async def stream_events(
             home_team=validated_events[0].home_team,
             away_team=validated_events[0].away_team,
         )
-        summary = await worker.drain_session(broker, batch_size=len(validated_events) + 5)
+        try:
+            summary = await worker.drain_session(broker, batch_size=len(validated_events) + 5)
+        finally:
+            await worker.drain_summary_tasks()
         print(f"[LOCAL] Drained {len(validated_events)} events for SYNTH-{match_id}: {summary}")
         return summary
 

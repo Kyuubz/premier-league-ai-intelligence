@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from src.db.models import Base
 from src.db.session import DATABASE_URL
@@ -37,24 +38,32 @@ async def throwaway_session_factory() -> AsyncGenerator[async_sessionmaker[Async
         yield factory
     finally:
         await test_engine.dispose()
-        cleanup_engine = create_async_engine(admin_url, isolation_level="AUTOCOMMIT")
-        async with cleanup_engine.connect() as conn:
-            await conn.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :db_name AND pid <> pg_backend_pid()"
-                ),
-                {"db_name": temp_db_name},
-            )
-            for attempt in range(5):
-                try:
-                    await conn.execute(text(f'DROP DATABASE IF EXISTS "{temp_db_name}"'))
-                    break
-                except DBAPIError as exc:
-                    sqlstate = getattr(exc.orig, "sqlstate", None)
-                    if "ObjectInUseError" not in str(exc) and sqlstate != "55006":
-                        raise
-                    if attempt == 4:
-                        raise
-                    await asyncio.sleep(0.2)
-        await cleanup_engine.dispose()
+        cleanup_engine = create_async_engine(
+            admin_url,
+            isolation_level="AUTOCOMMIT",
+            poolclass=NullPool,
+        )
+        try:
+            async with cleanup_engine.connect() as conn:
+                await conn.execute(
+                    text(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE datname = :db_name AND pid <> pg_backend_pid()"
+                    ),
+                    {"db_name": temp_db_name},
+                )
+                for attempt in range(5):
+                    try:
+                        await conn.execute(
+                            text(f'DROP DATABASE IF EXISTS "{temp_db_name}" WITH (FORCE)')
+                        )
+                        break
+                    except DBAPIError as exc:
+                        sqlstate = getattr(exc.orig, "sqlstate", None)
+                        if "ObjectInUseError" not in str(exc) and sqlstate != "55006":
+                            raise
+                        if attempt == 4:
+                            raise
+                        await asyncio.sleep(0.25)
+        finally:
+            await cleanup_engine.dispose()

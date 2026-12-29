@@ -207,6 +207,7 @@ async def test_fifo_halt(throwaway_session_factory):
     second_pass = await worker.drain_session(broker, batch_size=10)
     assert second_pass == {"completed": 2, "dead_lettered": 0, "abandoned": 0}
     assert broker.completed_ids == ["msg_fifo_1", "msg_fifo_2"]
+    await worker.drain_summary_tasks()
 
     async with throwaway_session_factory() as s:
         rows = (
