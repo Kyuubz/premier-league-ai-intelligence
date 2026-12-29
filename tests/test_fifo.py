@@ -55,6 +55,11 @@ class _FlakySessionFactory:
         return self._real_factory()
 
 
+class _FailingCompleteBroker(InMemorySessionBroker):
+    async def complete_message(self, message: BrokerMessage) -> None:
+        raise RuntimeError("simulated broker settlement failure")
+
+
 @pytest.mark.asyncio
 async def test_dlq_replay(throwaway_session_factory):
     match_id = "test_sb_fifo_8658"
@@ -152,6 +157,75 @@ async def test_dlq_replay(throwaway_session_factory):
         ).scalar_one()
     assert snap.event_count == 3
     assert snap.home_score == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_team_names_are_dead_lettered(throwaway_session_factory):
+    broker = InMemorySessionBroker()
+    match_id = "test_missing_team_names"
+    broker.send(
+        BrokerMessage(
+            message_id="msg_missing_team",
+            session_id=match_id,
+            body=json.dumps(
+                {
+                    "event_id": "evt_missing_team",
+                    "match_id": match_id,
+                    "timestamp": "2026-12-01T15:00:00+00:00",
+                    "event_type": "PASS",
+                    "team_name": "Croatia",
+                    "player_name": "Luka Modrić",
+                    "start_x": 55.0,
+                    "start_y": 40.0,
+                }
+            ),
+        )
+    )
+    worker = MatchSessionWorker(
+        throwaway_session_factory,
+        home_team=None,
+        away_team=None,
+    )
+
+    summary = await worker.drain_session(broker, batch_size=1)
+
+    assert summary == {"completed": 0, "dead_lettered": 1, "abandoned": 0}
+    assert len(broker.dlq) == 1
+    assert broker.dlq[0].dead_letter_reason == "PoisonPillValidationError"
+    assert "home_team and away_team are required" in broker.dlq[0].dead_letter_description
+
+
+@pytest.mark.asyncio
+async def test_complete_failure_after_commit_returns_abandoned(throwaway_session_factory):
+    match_id = "test_complete_failure"
+    broker = _FailingCompleteBroker()
+    broker.send(
+        BrokerMessage(
+            message_id="msg_complete_failure",
+            session_id=match_id,
+            body=json.dumps(
+                {
+                    "event_id": "evt_complete_failure",
+                    "match_id": match_id,
+                    "timestamp": "2026-12-01T15:00:00+00:00",
+                    "event_type": "PASS",
+                    "team_name": "Croatia",
+                    "player_name": "Luka Modrić",
+                    "start_x": 55.0,
+                    "start_y": 40.0,
+                }
+            ),
+        )
+    )
+    worker = MatchSessionWorker(
+        throwaway_session_factory,
+        home_team="Croatia",
+        away_team="France",
+    )
+
+    summary = await worker.drain_session(broker, batch_size=1)
+
+    assert summary == {"completed": 0, "dead_lettered": 0, "abandoned": 1}
 
 
 @pytest.mark.asyncio
