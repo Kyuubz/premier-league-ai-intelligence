@@ -47,13 +47,13 @@ variable "foundry_project_name" {
 variable "foundry_chat_deployment_name" {
   description = "Deployment name for the Foundry chat model"
   type        = string
-  default     = "gpt-4o-mini"
+  default     = "gpt-6-luna"
 }
 
 variable "foundry_chat_model_name" {
   description = "Model name for the Foundry chat deployment"
   type        = string
-  default     = "gpt-4o-mini"
+  default     = "gpt-6-luna"
 }
 
 variable "foundry_chat_model_version" {

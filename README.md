@@ -46,10 +46,10 @@ locust -f locustfile.py --headless -u 10 -r 2 -t 30s --host http://localhost:800
 | **Token-Level Streaming** | **Planned** | Stream model output tokens incrementally from Foundry as they are generated rather than buffering the full verdict before SSE emission. |
 | **Identity-Based Endpoint Auth** | **Planned** | Replace static shared `STREAM_API_KEY` header checks with Entra ID JWT / managed identity bearer authentication at ingress. |
 
-Terraform owns the Container Apps image tag. After CI pushes `tactical-engine:<sha>`, deploy the API, worker, and migration job with the matching tag:
+Terraform owns the Container Apps image tag. After CI pushes `tactical-engine:<full-sha>`, deploy the API, worker, and migration job with the matching full Git SHA:
 
 ```bash
-terraform apply -var image_tag=<sha>
+terraform apply -var image_tag=$(git rev-parse HEAD)
 ```
 
 ## Known Limitations
