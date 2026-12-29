@@ -35,16 +35,31 @@ class TacticalBriefing(BaseModel):
 
 
 def claims_from_exact_facts(exact_facts: dict[str, Any]) -> TacticalFactualClaims:
+    home_team = str(exact_facts.get("home_team", "Home"))
+    away_team = str(exact_facts.get("away_team", "Away"))
+    home_score = int(exact_facts.get("home_score", 0))
+    away_score = int(exact_facts.get("away_score", 0))
+    scoreline = str(
+        exact_facts.get("scoreline")
+        or f"{home_team} {home_score}-{away_score} {away_team}"
+    )
+    home_pct = float(exact_facts.get("home_event_share_pct", 50.0))
+    away_pct = float(
+        exact_facts.get(
+            "away_event_share_pct",
+            round(100.0 - home_pct, 1),
+        )
+    )
     return TacticalFactualClaims(
-        scoreline=str(exact_facts["scoreline"]),
-        home_team=str(exact_facts["home_team"]),
-        away_team=str(exact_facts["away_team"]),
-        home_score=int(exact_facts["home_score"]),
-        away_score=int(exact_facts["away_score"]),
-        home_event_share_pct=float(exact_facts["home_event_share_pct"]),
-        away_event_share_pct=float(exact_facts["away_event_share_pct"]),
-        verified_event_count=int(exact_facts["verified_event_count"]),
-        final_third_entries=int(exact_facts["final_third_entries"]),
+        scoreline=scoreline,
+        home_team=home_team,
+        away_team=away_team,
+        home_score=home_score,
+        away_score=away_score,
+        home_event_share_pct=home_pct,
+        away_event_share_pct=away_pct,
+        verified_event_count=int(exact_facts.get("verified_event_count", 0)),
+        final_third_entries=int(exact_facts.get("final_third_entries", 0)),
     )
 
 
