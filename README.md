@@ -1,6 +1,16 @@
 # Tactical Football AI Engine
 
-An event-driven telemetry and tactical analysis service that ingests match events with idempotent persistence, processes per-match streams sequentially, and serves SQL-grounded tactical briefings over Server-Sent Events (SSE).
+An event-driven telemetry and tactical analysis service that ingests match events with idempotent persistence, processes per-match streams sequentially, and serves database-grounded tactical briefings over Server-Sent Events (SSE).
+
+## Quickstart
+
+```bash
+docker compose up -d --wait
+alembic upgrade head
+uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+```
+
+Open `http://localhost:8000/` for the broadcast dashboard and `http://localhost:8000/docs` for the API documentation.
 
 ## System Overview
 
