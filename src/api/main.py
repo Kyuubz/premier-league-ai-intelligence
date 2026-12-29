@@ -88,7 +88,10 @@ def _require_stream_api_key(
     expected = os.getenv("STREAM_API_KEY", "").strip()
     if not expected:
         return
-    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
+    if not x_api_key or not secrets.compare_digest(
+        x_api_key.encode(),
+        expected.encode(),
+    ):
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key.")
 
 
