@@ -134,7 +134,16 @@ class FoundryTacticalClient:
 
         try:
             return await asyncio.wait_for(_call(), timeout=self._timeout_sec)
-        except (TimeoutError, AzureError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
+        except (
+            TimeoutError,
+            asyncio.TimeoutError,
+            AzureError,
+            OpenAIError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+        ) as exc:
             logger.warning(
                 "Foundry embed failed (%s: %s); refusing deterministic vector fallback.",
                 type(exc).__name__,
@@ -176,7 +185,16 @@ class FoundryTacticalClient:
 
         try:
             return await asyncio.wait_for(_call(), timeout=self._timeout_sec)
-        except (TimeoutError, AzureError, OpenAIError, OSError, RuntimeError, ValueError, TypeError) as exc:
+        except (
+            TimeoutError,
+            asyncio.TimeoutError,
+            AzureError,
+            OpenAIError,
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+        ) as exc:
             logger.warning(
                 "Foundry synthesize failed (%s: %s); falling back to DeterministicLLM.",
                 type(exc).__name__,

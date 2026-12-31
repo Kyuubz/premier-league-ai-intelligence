@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -41,6 +42,97 @@ def test_factory(monkeypatch):
     assert client.chat_deployment == "gpt-4.1-mini"
     # Subsequent calls with identical env return the same cached instance
     assert get_tactical_llm() is client
+
+
+@pytest.mark.asyncio
+async def test_foundry_synthesize_timeout_returns_deterministic_fallback():
+    mock_oai = MagicMock()
+    mock_oai.close = AsyncMock()
+
+    async def slow_chat(**kwargs):
+        await asyncio.sleep(0.05)
+        raise TimeoutError
+
+    mock_oai.beta.chat.completions.parse = AsyncMock(side_effect=slow_chat)
+
+    mock_proj = MagicMock()
+    mock_proj.get_openai_client = AsyncMock(return_value=mock_oai)
+    mock_proj.close = AsyncMock()
+
+    mock_cred = MagicMock()
+    mock_cred.close = AsyncMock()
+
+    client = FoundryTacticalClient(
+        project_endpoint="https://demo.services.ai.azure.com/api/projects/p1",
+        timeout_sec=0.01,
+    )
+
+    with (
+        patch("src.agent.foundry_client.DefaultAzureCredential", return_value=mock_cred),
+        patch("src.agent.foundry_client.AIProjectClient", return_value=mock_proj),
+    ):
+        result = await client.synthesize(
+            question="Analyze match",
+            exact_facts={
+                "scoreline": "Arsenal 2-1 Chelsea",
+                "home_team": "Arsenal",
+                "away_team": "Chelsea",
+                "home_score": 2,
+                "away_score": 1,
+                "home_event_share_pct": 60.0,
+                "away_event_share_pct": 40.0,
+                "verified_event_count": 12,
+                "final_third_entries": 4,
+            },
+            similar_moments=[],
+            attacker_notes="Pressing high",
+            defender_notes="Compact block",
+        )
+
+    assert result.source_mode == "deterministic_grounded"
+    assert result.provider_fallback is True
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_openai_synthesize_timeout_returns_deterministic_fallback():
+    from src.agent.foundry_client import OpenAITacticalClient
+
+    mock_oai = MagicMock()
+    mock_oai.close = AsyncMock()
+
+    async def slow_chat(**kwargs):
+        await asyncio.sleep(0.05)
+        raise TimeoutError
+
+    mock_oai.beta.chat.completions.parse = AsyncMock(side_effect=slow_chat)
+
+    client = OpenAITacticalClient(
+        api_key="test-key",
+        timeout_sec=0.01,
+    )
+    client._client = mock_oai
+
+    result = await client.synthesize(
+        question="Analyze match",
+        exact_facts={
+            "scoreline": "Arsenal 2-1 Chelsea",
+            "home_team": "Arsenal",
+            "away_team": "Chelsea",
+            "home_score": 2,
+            "away_score": 1,
+            "home_event_share_pct": 60.0,
+            "away_event_share_pct": 40.0,
+            "verified_event_count": 12,
+            "final_third_entries": 4,
+        },
+        similar_moments=[],
+        attacker_notes="Pressing high",
+        defender_notes="Compact block",
+    )
+
+    assert result.source_mode == "deterministic_grounded"
+    assert result.provider_fallback is True
 
 
 @pytest.mark.asyncio
