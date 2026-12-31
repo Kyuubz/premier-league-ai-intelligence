@@ -18,8 +18,14 @@ resource "azurerm_resource_group" "rg" {
   location = var.location
 }
 
+locals {
+  acr_name         = "acr${replace(var.project_name, "-", "")}${var.name_suffix}"
+  service_bus_name = "sb-${var.project_name}-${var.name_suffix}"
+  postgres_name    = "pg-${var.project_name}-${var.name_suffix}"
+}
+
 resource "azurerm_servicebus_namespace" "sb" {
-  name                = "sb-${var.project_name}"
+  name                = local.service_bus_name
   location            = azurerm_resource_group.rg.location
   resource_group_name = azurerm_resource_group.rg.name
   sku                 = "Standard"
@@ -35,7 +41,7 @@ resource "azurerm_servicebus_queue" "match_events_fifo" {
 }
 
 resource "azurerm_postgresql_flexible_server" "pg" {
-  name                          = "pg-${var.project_name}"
+  name                          = local.postgres_name
   resource_group_name           = azurerm_resource_group.rg.name
   location                      = azurerm_resource_group.rg.location
   version                       = "17"
@@ -68,7 +74,7 @@ resource "azurerm_postgresql_flexible_server_configuration" "pgvector_extension"
 }
 
 resource "azurerm_container_registry" "acr" {
-  name                = replace("acr${var.project_name}", "-", "")
+  name                = local.acr_name
   resource_group_name = azurerm_resource_group.rg.name
   location            = azurerm_resource_group.rg.location
   sku                 = "Basic"

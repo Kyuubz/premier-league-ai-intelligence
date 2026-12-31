@@ -9,6 +9,17 @@ variable "project_name" {
   default     = "foundry-test"
 }
 
+variable "name_suffix" {
+  description = "Deterministic suffix for globally named Azure resources"
+  type        = string
+  default     = "01"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]+$", var.name_suffix))
+    error_message = "name_suffix must contain only lowercase letters and numbers."
+  }
+}
+
 variable "location" {
   description = "Azure region"
   type        = string
