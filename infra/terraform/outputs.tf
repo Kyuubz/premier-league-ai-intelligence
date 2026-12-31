@@ -15,5 +15,5 @@ output "foundry_chat_deployment" {
 
 output "foundry_embed_deployment" {
   description = "Active Foundry embedding deployment name"
-  value       = azurerm_cognitive_deployment.embed.name
+  value       = var.foundry_embedding_enabled ? azurerm_cognitive_deployment.embed[0].name : ""
 }

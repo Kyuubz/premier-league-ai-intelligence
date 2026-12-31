@@ -14,7 +14,7 @@ provider "azurerm" {
 }
 
 resource "azurerm_resource_group" "rg" {
-  name     = "rg-${var.project_name}"
+  name     = var.resource_group_name
   location = var.location
 }
 
@@ -87,6 +87,7 @@ resource "azurerm_container_app_environment" "cae" {
   name                       = "cae-${var.project_name}"
   location                   = azurerm_resource_group.rg.location
   resource_group_name        = azurerm_resource_group.rg.name
+  logs_destination           = "log-analytics"
   log_analytics_workspace_id = azurerm_log_analytics_workspace.logs.id
 }
 
@@ -231,7 +232,7 @@ resource "azurerm_container_app" "api" {
 
       env {
         name  = "FOUNDRY_EMBED_DEPLOYMENT"
-        value = azurerm_cognitive_deployment.embed.name
+        value = var.foundry_embedding_enabled ? azurerm_cognitive_deployment.embed[0].name : ""
       }
     }
   }
@@ -305,7 +306,7 @@ resource "azurerm_container_app" "worker" {
 
       env {
         name  = "FOUNDRY_EMBED_DEPLOYMENT"
-        value = azurerm_cognitive_deployment.embed.name
+        value = var.foundry_embedding_enabled ? azurerm_cognitive_deployment.embed[0].name : ""
       }
 
       env {

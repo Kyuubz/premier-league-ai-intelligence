@@ -6,13 +6,25 @@ variable "subscription_id" {
 variable "project_name" {
   description = "Base name for Tactical Football AI Engine resources"
   type        = string
-  default     = "tactical-football-ai"
+  default     = "foundry-test"
 }
 
 variable "location" {
   description = "Azure region"
   type        = string
   default     = "uksouth"
+}
+
+variable "resource_group_name" {
+  description = "Existing Azure resource group for this deployment"
+  type        = string
+  default     = "rg-foundry-test"
+}
+
+variable "foundry_account_name" {
+  description = "Existing Azure AI Foundry account name"
+  type        = string
+  default     = "ai-foundry-test-uksouth"
 }
 
 variable "image_tag" {
@@ -47,19 +59,25 @@ variable "foundry_project_name" {
 variable "foundry_chat_deployment_name" {
   description = "Deployment name for the Foundry chat model"
   type        = string
-  default     = "gpt-6-luna"
+  default     = "smoke-chat"
 }
 
 variable "foundry_chat_model_name" {
   description = "Model name for the Foundry chat deployment"
   type        = string
-  default     = "gpt-6-luna"
+  default     = "gpt-4.1-mini"
 }
 
 variable "foundry_chat_model_version" {
   description = "Model version for the Foundry chat deployment"
   type        = string
-  default     = "2024-07-18"
+  default     = "2025-04-14"
+}
+
+variable "foundry_embedding_enabled" {
+  description = "Whether to create a Foundry embedding deployment"
+  type        = bool
+  default     = false
 }
 
 variable "foundry_embed_deployment_name" {

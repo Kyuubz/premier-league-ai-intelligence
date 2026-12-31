@@ -1,10 +1,10 @@
 resource "azurerm_cognitive_account" "foundry" {
-  name                       = "ai-${var.project_name}"
+  name                       = var.foundry_account_name
   location                   = azurerm_resource_group.rg.location
   resource_group_name        = azurerm_resource_group.rg.name
   kind                       = "AIServices"
   sku_name                   = "S0"
-  custom_subdomain_name      = "ai-${var.project_name}"
+  custom_subdomain_name      = var.foundry_account_name
   local_auth_enabled         = false
   project_management_enabled = true
 
@@ -35,12 +35,13 @@ resource "azurerm_cognitive_deployment" "chat" {
   }
 
   sku {
-    name     = "GlobalStandard"
-    capacity = 30
+    name     = "Standard"
+    capacity = 1
   }
 }
 
 resource "azurerm_cognitive_deployment" "embed" {
+  count                = var.foundry_embedding_enabled ? 1 : 0
   name                 = var.foundry_embed_deployment_name
   cognitive_account_id = azurerm_cognitive_account.foundry.id
 
