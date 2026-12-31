@@ -62,6 +62,12 @@ Terraform owns the Container Apps image tag. After CI pushes `tactical-engine:<f
 terraform apply -var image_tag=$(git rev-parse HEAD)
 ```
 
+## Hackathon Reliability & Evaluation Notes
+
+- **Live Foundry smoke deployment:** `smoke-chat` uses `gpt-4.1-mini` with the `Standard` SKU, capacity `1`, in `uksouth`; embeddings are disabled.
+- **429 fallback:** Live `429` responses followed by SDK retry backoff can exceed the application timeout and surface `asyncio.TimeoutError`, which falls back to `deterministic_grounded` with `provider_fallback=true`.
+- **Deterministic evaluation caveat:** The strict 40/40 deterministic run provides no live LLM evidence, retrieval isolation is metadata/SHA-256 based rather than semantic ranking, and tactical usefulness still requires a manual coaching rubric.
+
 ## Known Limitations
 
 - **In-Memory Rate Limiter & Stream Cache:** `_RATE_LIMIT_BUCKETS` and `_STREAM_CACHE` live in process memory (`src/api/main.py`), so limits and TTL caches are per-replica rather than shared across horizontally scaled Container App instances.
